@@ -1,5 +1,6 @@
 //! List every route of an Angular app from its source code.
 mod ast;
+pub mod mcp;
 mod resolve;
 mod route;
 mod source;

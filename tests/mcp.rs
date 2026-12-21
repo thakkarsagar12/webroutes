@@ -1,0 +1,49 @@
+use serde_json::{Value, json};
+
+fn call(req: Value) -> Value {
+    let out = ngroutes::mcp::handle(&req.to_string()).expect("request gets a reply");
+    serde_json::from_str(&out).expect("reply is JSON")
+}
+
+#[test]
+fn initialize_announces_tools() {
+    let r = call(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+    );
+    assert_eq!(r["id"], 1);
+    assert_eq!(r["result"]["serverInfo"]["name"], "ngroutes");
+    assert!(r["result"]["capabilities"]["tools"].is_object());
+}
+
+#[test]
+fn notifications_get_no_reply() {
+    let req = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    assert!(ngroutes::mcp::handle(&req.to_string()).is_none());
+}
+
+#[test]
+fn list_routes_tool_returns_the_route_table() {
+    let tools = call(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    assert_eq!(tools["result"]["tools"][0]["name"], "list_routes");
+    let r = call(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "list_routes", "arguments": {"project_dir": "tests/fixtures/basic"}}}));
+    let text = r["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text content");
+    let routes: Value = serde_json::from_str(text).expect("routes JSON");
+    assert_eq!(routes.as_array().map(Vec::len), Some(8));
+    assert_eq!(r["result"]["isError"], false);
+}
+
+#[test]
+fn bad_project_dir_is_a_tool_error_not_a_crash() {
+    let r = call(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "list_routes", "arguments": {}}}));
+    assert_eq!(r["result"]["isError"], true);
+}
+
+#[test]
+fn unknown_method_is_a_jsonrpc_error() {
+    let r = call(json!({"jsonrpc": "2.0", "id": 5, "method": "nope"}));
+    assert_eq!(r["error"]["code"], -32601);
+}

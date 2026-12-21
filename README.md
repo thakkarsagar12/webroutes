@@ -31,6 +31,19 @@ path | kind | target | guards | source
 A page with an empty `guards` column has no guard. Check that this is what
 you want.
 
+## Use from an AI agent (MCP)
+
+`ngroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
+It takes `project_dir` (absolute path) and returns the route table as JSON.
+
+Claude Code:
+
+```sh
+claude mcp add ngroutes -- /absolute/path/to/ngroutes mcp
+```
+
+Any other MCP client: run the command `ngroutes` with the argument `mcp`.
+
 ## What it understands
 
 - Root tables in `provideRouter(...)` and `RouterModule.forRoot(...)`.

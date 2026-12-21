@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use ngroutes::Route;
 
-const USAGE: &str = "usage: ngroutes <angular-project-dir> [--format table|csv|json]";
+const USAGE: &str = "usage: ngroutes <angular-project-dir> [--format table|csv|json]\n       ngroutes mcp    (MCP server on stdio, for AI agents)";
 
 fn main() -> ExitCode {
     match run() {
@@ -18,6 +18,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("mcp") {
+        return Ok(ngroutes::mcp::serve()?);
+    }
     let (dir, format) = parse_args(&args)?;
     let routes = ngroutes::scan_project(&dir)?;
     let out = match format.as_str() {
