@@ -2,3 +2,5 @@
 /.idea
 /npm/dist
 *.tgz
+npm/webroutes/README.md
+npm/webroutes/LICENSE-*
