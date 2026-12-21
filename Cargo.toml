@@ -1,6 +1,6 @@
 [package]
 name = "webroutes"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "List every route of a web app from source (Angular, Vue, Next.js, Nuxt, SvelteKit, Astro): path, kind, guards, file and line."
 license = "MIT OR Apache-2.0"

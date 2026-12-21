@@ -18,7 +18,8 @@ cat > "$dir/package.json" <<JSON
   "license": "MIT OR Apache-2.0",
   "os": ["$npmos"],
   "cpu": ["$cpu"],
-  "files": ["bin"]
+  "files": ["bin"],
+  "repository": { "type": "git", "url": "git+https://github.com/thakkarsagar12/webroutes.git" }
 }
 JSON
 echo "$dir"

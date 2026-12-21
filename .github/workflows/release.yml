@@ -1,5 +1,5 @@
 # Runs when a tag like v0.1.0 is pushed. Builds 5 binaries, then publishes
-# webroutes to crates.io and npm. Needs repo secrets NPM_TOKEN and CARGO_TOKEN.
+# webroutes to crates.io and npm. npm uses trusted publishing (OIDC); crates.io needs the CARGO_TOKEN secret.
 name: release
 on:
   push:
@@ -35,15 +35,17 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    # npm trusted publishing (OIDC): no npm token; provenance is added automatically
+    permissions: { id-token: write, contents: read }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with: { path: npm/dist, merge-multiple: true }
       - uses: actions/setup-node@v4
-        with: { node-version: 22, registry-url: "https://registry.npmjs.org" }
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
       - name: Publish platform packages, then the main package
-        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
         run: |
+          npm install -g npm@latest   # trusted publishing needs npm 11.5.1 or later
           # upload-artifact drops file modes; restore the executable bit
           chmod +x npm/dist/*/bin/webroutes
           # skip versions already on npm, so a failed run can simply be run again
