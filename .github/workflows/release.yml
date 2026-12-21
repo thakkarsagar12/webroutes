@@ -50,7 +50,7 @@ jobs:
           pub() { n=$(node -p "require('./$1/package.json').name+'@'+require('./$1/package.json').version"); npm view "$n" version >/dev/null 2>&1 && echo "skip $n" || npm publish --access public "$1"; }
           for d in npm/dist/*/; do pub "${d%/}"; done
           cp README.md LICENSE-MIT LICENSE-APACHE npm/webroutes/
-          pub npm/webroutes
+          pub ./npm/webroutes
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish to crates.io (skipped when CARGO_TOKEN is not set)
         env: { CARGO_REGISTRY_TOKEN: "${{ secrets.CARGO_TOKEN }}" }
