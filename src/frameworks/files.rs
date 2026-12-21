@@ -35,22 +35,44 @@ pub fn first_file<'a>(root: &Path, files: &[&'a str]) -> Option<&'a str> {
 }
 
 /// One folder or file-name segment in URL form. `None` drops it from the URL.
+/// Parameters may sit inside text: `@[user]` -> `@:user`, `[a]-[b]` -> `:a-:b`.
 pub fn segment(seg: &str) -> Option<String> {
-    if seg.starts_with('(') && seg.ends_with(')') || seg.starts_with('@') {
-        return None; // route groups and parallel-route slots
+    if seg.starts_with('(') && seg.ends_with(')') {
+        return None; // route group
     }
-    let Some(inner) = seg.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-        return Some(seg.to_string());
-    };
-    let (inner, optional) = match inner.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+    let mut out = String::new();
+    let mut rest = seg;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open..];
+        let double = after.starts_with("[[");
+        let close = if double {
+            after.find("]]").map(|i| i + 2)
+        } else {
+            after.find(']').map(|i| i + 1)
+        };
+        let Some(close) = close else { break };
+        out.push_str(&param(&after[..close]));
+        rest = &after[close..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// `[id]` -> `:id`, `[[id]]` -> `:id?`, `[...x]` -> `*x`, `[slug=word]` -> `:slug`.
+fn param(bracketed: &str) -> String {
+    let (inner, optional) = match bracketed
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"))
+    {
         Some(i) => (i, "?"),
-        None => (inner, ""),
+        None => (bracketed.trim_start_matches('[').trim_end_matches(']'), ""),
     };
     let name = inner.split('=').next().unwrap_or(inner);
-    Some(match name.strip_prefix("...") {
+    match name.strip_prefix("...") {
         Some(rest) => format!("*{rest}{optional}"),
         None => format!(":{name}{optional}"),
-    })
+    }
 }
 
 /// URL from a list of raw segments.
@@ -100,7 +122,8 @@ mod tests {
     #[test]
     fn segment_forms() {
         assert_eq!(segment("(group)"), None);
-        assert_eq!(segment("@modal"), None);
+        assert_eq!(segment("@[user]").as_deref(), Some("@:user"));
+        assert_eq!(segment("[a]-[b]").as_deref(), Some(":a-:b"));
         assert_eq!(segment("[id]").as_deref(), Some(":id"));
         assert_eq!(segment("[[id]]").as_deref(), Some(":id?"));
         assert_eq!(segment("[slug=word]").as_deref(), Some(":slug"));

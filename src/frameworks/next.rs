@@ -53,7 +53,9 @@ fn app_route(rel: &Path, base: &str) -> Option<Route> {
     {
         return None; // private folders and intercepted routes
     }
-    Some(row(url_of(dirs), kind, rel, Vec::new()))
+    // @slot folders (parallel routes) are not part of the URL in Next.js.
+    let url_dirs = dirs.into_iter().filter(|d| !d.starts_with('@'));
+    Some(row(url_of(url_dirs), kind, rel, Vec::new()))
 }
 
 fn pages_route(rel: &Path, base: &str) -> Option<Route> {

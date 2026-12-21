@@ -27,6 +27,7 @@ fn next_app_and_pages_router() {
             "/api/users | api | app/api/users/route.ts | middleware",
             "/docs/*slug | page | app/docs/[...slug]/page.mdx | ",
             "/legacy | page | pages/legacy.tsx | ",
+            "/login | page | app/@modal/login/page.tsx | ",
             "/shop/:id | page | app/shop/[id]/page.tsx | middleware",
         ]
     );
@@ -57,6 +58,7 @@ fn sveltekit_routes() {
             "/api/health | api | src/routes/api/health/+server.ts | hooks.server",
             "/blog | page | src/routes/(app)/blog/+page.svelte | hooks.server",
             "/blog/:slug | page | src/routes/(app)/blog/[slug=word]/+page.svelte | hooks.server",
+            "/profile/@:user | page | src/routes/profile/@[user]/+page.svelte | hooks.server",
         ]
     );
 }
