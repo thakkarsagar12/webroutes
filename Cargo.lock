@@ -236,20 +236,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "ngroutes"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "oxc_allocator",
- "oxc_ast",
- "oxc_parser",
- "oxc_span",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "nonmax"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -803,6 +789,20 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "webroutes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "windows-link"

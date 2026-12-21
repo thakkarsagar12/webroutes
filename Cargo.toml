@@ -1,5 +1,5 @@
 [package]
-name = "ngroutes"
+name = "webroutes"
 version = "0.1.0"
 edition = "2024"
 description = "List every route of an Angular app from source: path, eager or lazy, guards, file and line."

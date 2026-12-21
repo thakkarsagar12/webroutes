@@ -1,4 +1,4 @@
-# ngroutes
+# webroutes
 
 List every route of an Angular app from its source code.
 
@@ -12,9 +12,9 @@ It reads the code. It does not run the app or need a browser.
 
 ```sh
 cargo install --path .
-ngroutes path/to/angular-app                 # table
-ngroutes path/to/angular-app --format csv    # open in a spreadsheet
-ngroutes path/to/angular-app --format json
+webroutes path/to/angular-app                 # table
+webroutes path/to/angular-app --format csv    # open in a spreadsheet
+webroutes path/to/angular-app --format json
 ```
 
 Example output:
@@ -33,16 +33,16 @@ you want.
 
 ## Use from an AI agent (MCP)
 
-`ngroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
+`webroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
 It takes `project_dir` (absolute path) and returns the route table as JSON.
 
 Claude Code:
 
 ```sh
-claude mcp add ngroutes -- /absolute/path/to/ngroutes mcp
+claude mcp add webroutes -- /absolute/path/to/webroutes mcp
 ```
 
-Any other MCP client: run the command `ngroutes` with the argument `mcp`.
+Any other MCP client: run the command `webroutes` with the argument `mcp`.
 
 ## What it understands
 

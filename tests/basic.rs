@@ -1,7 +1,7 @@
 use std::path::Path;
 
 fn rows() -> Vec<String> {
-    let table = ngroutes::scan_project(Path::new("tests/fixtures/basic")).expect("fixture parses");
+    let table = webroutes::scan_project(Path::new("tests/fixtures/basic")).expect("fixture parses");
     table
         .iter()
         .map(|r| {
@@ -33,7 +33,7 @@ fn lists_every_page_with_kind_target_and_guards() {
 
 #[test]
 fn records_the_source_file_of_each_route() {
-    let table = ngroutes::scan_project(Path::new("tests/fixtures/basic")).expect("fixture parses");
+    let table = webroutes::scan_project(Path::new("tests/fixtures/basic")).expect("fixture parses");
     let cart = table
         .iter()
         .find(|r| r.path == "/shop/cart")
