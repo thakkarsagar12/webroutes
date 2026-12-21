@@ -176,7 +176,7 @@ impl Resolver {
     fn source_of(&mut self, node: &Value, file: &Path) -> Result<String> {
         let line = self.file(file)?.line_of(node);
         let rel = file.strip_prefix(&self.root).unwrap_or(file);
-        Ok(format!("{}:{line}", rel.display()))
+        Ok(format!("{}:{line}", crate::route::slash_path(rel)))
     }
 }
 

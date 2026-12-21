@@ -41,3 +41,16 @@ pub struct Route {
     /// `file:line` of the route object, relative to the project root.
     pub source: String,
 }
+
+/// A path relative to the project, always with `/`, so output is the same on Windows.
+pub fn slash_path(p: &std::path::Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod slash_tests {
+    #[test]
+    fn backslashes_become_slashes() {
+        assert_eq!(super::slash_path(std::path::Path::new(r"src\app\a.ts")), "src/app/a.ts");
+    }
+}

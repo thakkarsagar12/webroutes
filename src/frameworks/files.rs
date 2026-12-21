@@ -99,7 +99,7 @@ pub fn ext(rel: &Path) -> &str {
 }
 
 pub fn row(url: String, kind: Kind, rel: &Path, guards: Vec<String>) -> Route {
-    let file = rel.to_string_lossy().to_string();
+    let file = crate::route::slash_path(rel);
     Route {
         path: url,
         kind,
