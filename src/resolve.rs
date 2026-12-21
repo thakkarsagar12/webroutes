@@ -8,7 +8,14 @@ use crate::ast::{call_name, ident, member_name, prop, str_value, unwrap};
 use crate::route::{Kind, Route};
 use crate::source::{SourceFile, resolve_module};
 
-const GUARD_KEYS: [&str; 4] = ["canActivate", "canMatch", "canActivateChild", "canLoad"];
+/// Angular guard keys, plus Vue Router's `beforeEnter`.
+const GUARD_KEYS: [&str; 5] = [
+    "canActivate",
+    "canMatch",
+    "canActivateChild",
+    "canLoad",
+    "beforeEnter",
+];
 
 /// A route object plus the file it was written in.
 struct Found {
@@ -174,8 +181,13 @@ impl Resolver {
 }
 
 fn row_for(node: &Value, scope: &Scope, source: String) -> Option<Route> {
-    let (kind, target) = if let Some(to) = prop(node, "redirectTo") {
+    let redirect = prop(node, "redirectTo").or_else(|| prop(node, "redirect"));
+    let (kind, target) = if let Some(to) = redirect {
         (Kind::Redirect, str_value(to).unwrap_or("?").to_string())
+    } else if let Some(c) =
+        prop(node, "component").filter(|c| unwrap(c)["type"] == "ArrowFunctionExpression")
+    {
+        (Kind::Lazy, lazy_target(c).map_or("?".into(), |(_, m)| m))
     } else if let Some(c) = prop(node, "component") {
         let kind = if scope.lazy { Kind::Lazy } else { Kind::Eager };
         (kind, ident(unwrap(c)).unwrap_or("?").to_string())
@@ -191,16 +203,25 @@ fn row_for(node: &Value, scope: &Scope, source: String) -> Option<Route> {
     } else {
         scope.prefix.clone()
     };
+    let mut guards = scope.guards.clone();
+    dedupe(&mut guards);
     Some(Route {
         path,
         kind,
         target,
-        guards: scope.guards.clone(),
+        guards,
         source,
     })
 }
 
 fn join(prefix: &str, path: &str) -> String {
+    if let Some(abs) = path.strip_prefix('/') {
+        return if abs.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", abs.trim_end_matches('/'))
+        };
+    }
     match (prefix.is_empty(), path.is_empty()) {
         (_, true) => prefix.to_string(),
         (true, false) => format!("/{path}"),
@@ -210,22 +231,40 @@ fn join(prefix: &str, path: &str) -> String {
 
 /// Guard names on one route object.
 fn guards_in(node: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for key in GUARD_KEYS {
-        let Some(list) = prop(node, key) else {
-            continue;
-        };
-        for g in list["elements"].as_array().cloned().unwrap_or_default() {
-            let g = unwrap(&g);
-            out.push(
-                ident(g)
-                    .or_else(|| call_name(g))
-                    .unwrap_or("<expr>")
-                    .to_string(),
-            );
-        }
+    GUARD_KEYS
+        .iter()
+        .filter_map(|k| prop(node, k))
+        .flat_map(guard_names)
+        .collect()
+}
+
+/// Names in a guard value: `[a, b]`, a single `a` (Vue), `x || [a]` or `c ? [a] : [b]`.
+/// `route.canActivate` refers to guards already on the route, so it adds nothing.
+fn guard_names(expr: &Value) -> Vec<String> {
+    let expr = unwrap(expr);
+    match expr["type"].as_str().unwrap_or("") {
+        "ArrayExpression" => expr["elements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(guard_names)
+            .collect(),
+        "LogicalExpression" => [&expr["left"], &expr["right"]]
+            .into_iter()
+            .flat_map(guard_names)
+            .collect(),
+        "ConditionalExpression" => [&expr["consequent"], &expr["alternate"]]
+            .into_iter()
+            .flat_map(guard_names)
+            .collect(),
+        "MemberExpression" => Vec::new(),
+        _ => vec![
+            ident(expr)
+                .or_else(|| call_name(expr))
+                .unwrap_or("<expr>")
+                .to_string(),
+        ],
     }
-    out
 }
 
 /// The object returned by the arrow in `routes.map((r) => ({ ... }))`.
@@ -241,10 +280,21 @@ fn lazy_target(loader: &Value) -> Option<(String, String)> {
     let import = unwrap(&callee["object"]);
     if member_name(callee) != Some("then") || import["type"] != "ImportExpression" {
         let spec = str_value(&body["source"])?.to_string();
-        return Some((spec, "default".into()));
+        let name = std::path::Path::new(&spec)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("default")
+            .to_string();
+        return Some((spec, name));
     }
     let spec = str_value(&import["source"])?.to_string();
     let then_body = unwrap(&body["arguments"][0]["body"]);
     let member = member_name(then_body).unwrap_or("default").to_string();
     Some((spec, member))
+}
+
+/// Drop repeated guard names, keeping the first (outermost) one.
+fn dedupe(names: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|n| seen.insert(n.clone()));
 }

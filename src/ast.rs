@@ -56,14 +56,22 @@ pub fn prop<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
 
 /// First argument of the first call anywhere in `node` named one of `names`.
 pub fn find_call_arg(node: &Value, names: &[&str]) -> Option<Value> {
+    find_call(node, names).map(|(_, arg)| arg)
+}
+
+/// Name and first argument of the first call in `node` named one of `names`.
+pub fn find_call(node: &Value, names: &[&str]) -> Option<(String, Value)> {
     match node {
         Value::Object(map) => {
-            if call_name(node).is_some_and(|n| names.contains(&n)) {
-                return node["arguments"].get(0).cloned();
+            if let Some(n) = call_name(node).filter(|n| names.contains(n)) {
+                // A call without arguments (e.g. forRoot()) is skipped; keep searching.
+                if let Some(arg) = node["arguments"].get(0) {
+                    return Some((n.to_string(), arg.clone()));
+                }
             }
-            map.values().find_map(|v| find_call_arg(v, names))
+            map.values().find_map(|v| find_call(v, names))
         }
-        Value::Array(items) => items.iter().find_map(|v| find_call_arg(v, names)),
+        Value::Array(items) => items.iter().find_map(|v| find_call(v, names)),
         _ => None,
     }
 }

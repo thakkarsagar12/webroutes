@@ -10,6 +10,10 @@ pub enum Kind {
     Lazy,
     /// Only sends the user elsewhere.
     Redirect,
+    /// A page found by file-based routing (Next.js, Nuxt, SvelteKit, Astro).
+    Page,
+    /// A server endpoint (API route) found by file-based routing.
+    Api,
 }
 
 impl Kind {
@@ -18,6 +22,8 @@ impl Kind {
             Kind::Eager => "eager",
             Kind::Lazy => "lazy",
             Kind::Redirect => "redirect",
+            Kind::Page => "page",
+            Kind::Api => "api",
         }
     }
 }
@@ -27,9 +33,10 @@ impl Kind {
 pub struct Route {
     pub path: String,
     pub kind: Kind,
-    /// Component name, or the redirect target.
+    /// Component name, redirect target, or the page file for file-based routing.
     pub target: String,
-    /// Guards on this route and on every parent, outermost first.
+    /// Guards on this route and every parent, outermost first. For file-based
+    /// routing: middleware or hooks whose matcher covers the path (matched, not proven to block).
     pub guards: Vec<String>,
     /// `file:line` of the route object, relative to the project root.
     pub source: String,

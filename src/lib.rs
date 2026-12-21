@@ -1,5 +1,7 @@
-//! List every route of an Angular app from its source code.
+//! List every route of a web app from its source code: Angular, Vue Router,
+//! Next.js, Nuxt, SvelteKit and Astro.
 mod ast;
+mod frameworks;
 pub mod mcp;
 mod resolve;
 mod route;
@@ -11,11 +13,15 @@ use anyhow::Result;
 
 pub use route::{Kind, Route};
 
-const ROOT_CALLS: [&str; 2] = ["provideRouter", "forRoot"];
+const ROOT_CALLS: [&str; 3] = ["provideRouter", "forRoot", "createRouter"];
 const SKIP_DIRS: [&str; 5] = ["node_modules", "dist", ".angular", ".git", "e2e"];
 
-/// Find the root route tables under `root` and flatten them into one table.
+/// Scan the project at `root`. File-based frameworks are found through
+/// `package.json`; otherwise root route tables in code are followed.
 pub fn scan_project(root: &Path) -> Result<Vec<Route>> {
+    if let Some(rows) = frameworks::scan_file_based(root)? {
+        return Ok(rows);
+    }
     let mut resolver = resolve::Resolver::new(root);
     for file in ts_files(root) {
         let text = std::fs::read_to_string(&file)?;
@@ -23,8 +29,14 @@ pub fn scan_project(root: &Path) -> Result<Vec<Route>> {
             continue;
         }
         let src = source::SourceFile::load(&file)?;
-        if let Some(arg) = ast::find_call_arg(&src.ast, &ROOT_CALLS) {
-            resolver.walk_root(&arg, &file)?;
+        if let Some((name, arg)) = ast::find_call(&src.ast, &ROOT_CALLS) {
+            // Vue: createRouter({ routes: [...] }); Angular passes the array itself.
+            let table = if name == "createRouter" {
+                ast::prop(&arg, "routes").cloned().unwrap_or_default()
+            } else {
+                arg
+            };
+            resolver.walk_root(&table, &file)?;
         }
     }
     Ok(resolver.routes)

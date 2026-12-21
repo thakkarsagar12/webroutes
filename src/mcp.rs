@@ -55,10 +55,10 @@ fn initialize(params: &Value) -> Value {
 fn list_routes_tool() -> Value {
     json!({
         "name": "list_routes",
-        "description": "List every route of an Angular app from its source code: path, kind (eager, lazy or redirect), target component, guards and file:line.",
+        "description": "List every route of a web app from its source code (Angular, Vue Router, Next.js, Nuxt, SvelteKit, Astro): path, kind (eager, lazy, page, api or redirect), target, guards and file:line.",
         "inputSchema": {
             "type": "object",
-            "properties": { "project_dir": { "type": "string", "description": "Absolute path of the Angular project folder." } },
+            "properties": { "project_dir": { "type": "string", "description": "Absolute path of the project folder (the one with package.json)." } },
             "required": ["project_dir"],
         },
     })

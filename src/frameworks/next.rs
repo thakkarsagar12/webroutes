@@ -1,0 +1,115 @@
+//! Next.js: `app/` router (page and route files) and `pages/` router.
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::files::{
+    dirs_below, ext, files_under, first_dir, first_file, row, sorted, stem, url_of,
+};
+use crate::ast::{prop, str_value, unwrap};
+use crate::route::{Kind, Route};
+use crate::source::SourceFile;
+
+const PAGE_EXT: [&str; 6] = ["tsx", "jsx", "ts", "js", "mdx", "md"];
+
+pub fn scan(root: &Path) -> Result<Vec<Route>> {
+    let matchers = middleware_matchers(root)?;
+    let mut rows = Vec::new();
+    if let Some(app) = first_dir(root, &["app", "src/app"]) {
+        rows.extend(
+            files_under(root, app)
+                .iter()
+                .filter_map(|rel| app_route(rel, app)),
+        );
+    }
+    if let Some(pages) = first_dir(root, &["pages", "src/pages"]) {
+        rows.extend(
+            files_under(root, pages)
+                .iter()
+                .filter_map(|rel| pages_route(rel, pages)),
+        );
+    }
+    for r in &mut rows {
+        if matchers
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|p| matches(p, &r.path)))
+        {
+            r.guards.push("middleware".into());
+        }
+    }
+    Ok(sorted(rows))
+}
+
+fn app_route(rel: &Path, base: &str) -> Option<Route> {
+    let kind = match (stem(rel), ext(rel)) {
+        ("page", e) if PAGE_EXT.contains(&e) => Kind::Page,
+        ("route", "ts" | "js") => Kind::Api,
+        _ => return None,
+    };
+    let dirs = dirs_below(rel, base);
+    if dirs
+        .iter()
+        .any(|d| d.starts_with('_') || d.starts_with("(."))
+    {
+        return None; // private folders and intercepted routes
+    }
+    Some(row(url_of(dirs), kind, rel, Vec::new()))
+}
+
+fn pages_route(rel: &Path, base: &str) -> Option<Route> {
+    let name = stem(rel);
+    if name.starts_with('_') || !PAGE_EXT.contains(&ext(rel)) {
+        return None; // _app, _document, _error
+    }
+    let mut segs = dirs_below(rel, base);
+    let kind = if segs.first() == Some(&"api") {
+        Kind::Api
+    } else {
+        Kind::Page
+    };
+    if name != "index" {
+        segs.push(name);
+    }
+    Some(row(url_of(segs), kind, rel, Vec::new()))
+}
+
+/// `None` = no middleware. `Some([])` never happens: no matcher means every path.
+fn middleware_matchers(root: &Path) -> Result<Option<Vec<String>>> {
+    let names = [
+        "middleware.ts",
+        "middleware.js",
+        "src/middleware.ts",
+        "src/middleware.js",
+    ];
+    let Some(file) = first_file(root, &names) else {
+        return Ok(None);
+    };
+    let src = SourceFile::load(&root.join(file))?;
+    let matcher = src
+        .decls
+        .get("config")
+        .and_then(|c| prop(unwrap(c), "matcher"))
+        .cloned();
+    let list: Vec<String> = match matcher {
+        Some(m) if m["type"] == "ArrayExpression" => m["elements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| str_value(e).map(String::from))
+            .collect(),
+        Some(m) => str_value(&m).map(String::from).into_iter().collect(),
+        None => vec!["/".into()],
+    };
+    Ok(Some(list))
+}
+
+/// Does a middleware matcher such as `/shop/:path*` cover `path`?
+// ponytail: compares the literal prefix before the first parameter; regex matchers count as their prefix.
+fn matches(pattern: &str, path: &str) -> bool {
+    let cut = pattern.find([':', '(', '*']).unwrap_or(pattern.len());
+    let prefix = pattern[..cut].trim_end_matches('/');
+    if cut == pattern.len() {
+        return prefix.is_empty() || path == prefix;
+    }
+    prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
+}

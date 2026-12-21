@@ -1,6 +1,6 @@
 # webroutes
 
-List every route of an Angular app from its source code.
+List every route of a web app from its source code.
 
 For each page you get the URL path, whether it is eager, lazy or a redirect,
 the component it opens, the guards that protect it, and the file and line
@@ -34,6 +34,7 @@ you want.
 ## Use from an AI agent (MCP)
 
 `webroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
+It works for every framework above.
 It takes `project_dir` (absolute path) and returns the route table as JSON.
 
 Claude Code:
@@ -44,20 +45,47 @@ claude mcp add webroutes -- /absolute/path/to/webroutes mcp
 
 Any other MCP client: run the command `webroutes` with the argument `mcp`.
 
-## What it understands
+## Frameworks
+
+| Framework | How routes are found | Guards column shows |
+|---|---|---|
+| Angular | `provideRouter` / `forRoot` tables in code | `canActivate`, `canMatch`, `canActivateChild`, `canLoad` |
+| Vue Router | `createRouter({ routes })` in code | `beforeEnter` |
+| Next.js | `app/` (`page`, `route`) and `pages/` folders | `middleware` when its `matcher` covers the path |
+| Nuxt | `pages/`, `server/api`, `server/routes` folders | names of `middleware/*.global.ts` |
+| SvelteKit | `src/routes` (`+page.svelte`, `+server.ts`) | `hooks.server` when the file exists |
+| Astro | `src/pages` pages and endpoints | `middleware` when the file exists |
+
+The framework is found from `package.json`. Folder-based frameworks win over
+code tables.
+
+Kinds: `eager` and `lazy` (code tables), `page` and `api` (folder routing),
+`redirect`.
+
+For folder-based frameworks the guards column means "matched", not
+"secured". The tool sees that a middleware runs for the path. It does not
+prove the middleware blocks anyone.
+
+Planned: React Router (data and JSX routes), Remix, SolidStart, TanStack
+Router.
+
+## Angular and Vue details
 
 - Root tables in `provideRouter(...)` and `RouterModule.forRoot(...)`.
 - `children`, `loadChildren` and `loadComponent`.
 - Route arrays imported from other files, spread with `...`, or changed with
   `.map((r) => ({ ...r, canActivate: [guard] }))`.
 - `RouterModule.forChild(...)` inside a lazy module.
-- Guards in `canActivate`, `canMatch`, `canActivateChild` and `canLoad`.
+- Guards in `canActivate`, `canMatch`, `canActivateChild`, `canLoad` and
+  Vue's `beforeEnter`, also inside `x || [guard]` and `c ? [a] : [b]`.
   Guards on a parent are added to every child.
 
 ## Not yet
 
 - Import paths from `tsconfig` `paths` aliases. Only relative imports work.
 - Routes built at run time, for example from an API response.
+- Next.js redirects in `next.config`, Nuxt per-page `definePageMeta`
+  middleware, and Next.js regex matchers (only their literal prefix is used).
 
 ## License
 

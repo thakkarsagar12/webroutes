@@ -2,9 +2,9 @@
 name = "webroutes"
 version = "0.1.0"
 edition = "2024"
-description = "List every route of an Angular app from source: path, eager or lazy, guards, file and line."
+description = "List every route of a web app from source (Angular, Vue, Next.js, Nuxt, SvelteKit, Astro): path, kind, guards, file and line."
 license = "MIT OR Apache-2.0"
-keywords = ["angular", "routes", "router", "audit", "cli"]
+keywords = ["routes", "angular", "nextjs", "vue", "sveltekit"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
