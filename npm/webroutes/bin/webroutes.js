@@ -2,7 +2,9 @@
 // Runs the prebuilt webroutes binary that npm installed for this platform.
 const { spawnSync } = require('node:child_process');
 
-const pkg = `webroutes-${process.platform}-${process.arch}`;
+// the Windows package is named "windows": npm's spam filter blocks "webroutes-win32-x64"
+const os = process.platform === 'win32' ? 'windows' : process.platform;
+const pkg = `webroutes-${os}-${process.arch}`;
 const exe = process.platform === 'win32' ? 'webroutes.exe' : 'webroutes';
 let bin;
 try {

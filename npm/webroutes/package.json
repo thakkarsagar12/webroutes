@@ -27,7 +27,7 @@
     "webroutes-darwin-x64": "0.1.0",
     "webroutes-linux-arm64": "0.1.0",
     "webroutes-linux-x64": "0.1.0",
-    "webroutes-win32-x64": "0.1.0"
+    "webroutes-windows-x64": "0.1.0"
   },
   "repository": {
     "type": "git",
