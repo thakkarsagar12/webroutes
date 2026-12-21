@@ -11,10 +11,15 @@ It reads the code. It does not run the app or need a browser.
 ## Use
 
 ```sh
-cargo install --path .
-webroutes path/to/angular-app                 # table
-webroutes path/to/angular-app --format csv    # open in a spreadsheet
-webroutes path/to/angular-app --format json
+npx webroutes path/to/app                     # no install needed
+npm install -g webroutes                      # or install it
+cargo install webroutes                       # or build from source
+```
+
+```sh
+webroutes path/to/app                 # table
+webroutes path/to/app --format csv    # open in a spreadsheet
+webroutes path/to/app --format json
 ```
 
 Example output:
@@ -40,7 +45,7 @@ It takes `project_dir` (absolute path) and returns the route table as JSON.
 Claude Code:
 
 ```sh
-claude mcp add webroutes -- /absolute/path/to/webroutes mcp
+claude mcp add webroutes -- npx -y webroutes mcp
 ```
 
 Any other MCP client: run the command `webroutes` with the argument `mcp`.

@@ -1,0 +1,17 @@
+{
+  "name": "webroutes",
+  "version": "0.1.0",
+  "description": "List every route of a web app from source (Angular, Vue, Next.js, Nuxt, SvelteKit, Astro): path, kind, guards, file and line.",
+  "license": "MIT OR Apache-2.0",
+  "bin": { "webroutes": "bin/webroutes.js" },
+  "files": ["bin"],
+  "engines": { "node": ">=18" },
+  "keywords": ["routes", "angular", "nextjs", "vue", "nuxt", "sveltekit", "astro", "mcp"],
+  "optionalDependencies": {
+    "webroutes-darwin-arm64": "0.1.0",
+    "webroutes-darwin-x64": "0.1.0",
+    "webroutes-linux-arm64": "0.1.0",
+    "webroutes-linux-x64": "0.1.0",
+    "webroutes-win32-x64": "0.1.0"
+  }
+}

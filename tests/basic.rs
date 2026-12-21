@@ -44,3 +44,8 @@ fn records_the_source_file_of_each_route() {
         cart.source
     );
 }
+
+#[test]
+fn missing_folder_is_an_error() {
+    assert!(webroutes::scan_project(Path::new("tests/fixtures/does-not-exist")).is_err());
+}

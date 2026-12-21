@@ -19,6 +19,9 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", "dist", ".angular", ".git", "e2e"]
 /// Scan the project at `root`. File-based frameworks are found through
 /// `package.json`; otherwise root route tables in code are followed.
 pub fn scan_project(root: &Path) -> Result<Vec<Route>> {
+    if !root.is_dir() {
+        anyhow::bail!("not a folder: {}", root.display());
+    }
     if let Some(rows) = frameworks::scan_file_based(root)? {
         return Ok(rows);
     }

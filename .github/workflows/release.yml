@@ -1,0 +1,51 @@
+# Runs when a tag like v0.1.0 is pushed. Builds 5 binaries, then publishes
+# webroutes to crates.io and npm. Needs repo secrets NPM_TOKEN and CARGO_TOKEN.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin, npm: darwin-arm64 }
+          - { os: macos-13, target: x86_64-apple-darwin, npm: darwin-x64 }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, npm: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, npm: linux-arm64 }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, npm: win32-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - shell: bash
+        run: |
+          os=${{ matrix.npm }}; cpu=${os#*-}; os=${os%-*}
+          exe=target/${{ matrix.target }}/release/webroutes; [ "$os" = win32 ] && exe=$exe.exe
+          sh npm/make-platform.sh "$os" "$cpu" "$exe" "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.npm }}", path: "npm/dist" }
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: npm/dist, merge-multiple: true }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: "https://registry.npmjs.org" }
+      - name: Publish platform packages, then the main package
+        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
+        run: |
+          for d in npm/dist/*/; do npm publish --access public "$d"; done
+          npm publish --access public npm/webroutes
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish --locked
+        env: { CARGO_REGISTRY_TOKEN: "${{ secrets.CARGO_TOKEN }}" }
