@@ -122,6 +122,8 @@ mod tests {
     #[test]
     fn segment_forms() {
         assert_eq!(segment("(group)"), None);
+        assert_eq!(segment("(open").as_deref(), Some("(open"));
+        assert_eq!(segment("close)").as_deref(), Some("close)"));
         assert_eq!(segment("@[user]").as_deref(), Some("@:user"));
         assert_eq!(segment("[a]-[b]").as_deref(), Some(":a-:b"));
         assert_eq!(segment("[id]").as_deref(), Some(":id"));

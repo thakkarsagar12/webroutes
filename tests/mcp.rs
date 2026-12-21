@@ -77,3 +77,9 @@ fn initialize_falls_back_to_a_default_protocol_version() {
     let r = call(json!({"jsonrpc": "2.0", "id": 8, "method": "initialize"}));
     assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
 }
+
+#[test]
+fn ping_returns_an_empty_result() {
+    let r = call(json!({"jsonrpc": "2.0", "id": 9, "method": "ping"}));
+    assert_eq!(r["result"], json!({}));
+}

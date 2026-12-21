@@ -75,3 +75,18 @@ pub fn find_call(node: &Value, names: &[&str]) -> Option<(String, Value)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::member_name;
+
+    #[test]
+    fn computed_members_have_no_static_name() {
+        let plain = json!({"type": "MemberExpression", "computed": false, "property": {"type": "Identifier", "name": "map"}});
+        let computed = json!({"type": "MemberExpression", "computed": true, "property": {"type": "Identifier", "name": "map"}});
+        assert_eq!(member_name(&plain), Some("map"));
+        assert_eq!(member_name(&computed), None);
+    }
+}

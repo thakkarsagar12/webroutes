@@ -91,10 +91,13 @@ fn vue_router_routes() {
 }
 
 #[test]
-fn next_middleware_without_matcher_covers_every_path() {
+fn next_single_string_matcher_and_non_page_files() {
     assert_eq!(
         rows("tests/fixtures/next-src"),
-        vec!["/dash | page | src/app/dash/page.tsx | middleware"]
+        vec![
+            "/ | page | src/app/page.tsx | ",
+            "/dash | page | src/app/dash/page.tsx | middleware",
+        ]
     );
 }
 
@@ -104,7 +107,16 @@ fn angular_ngmodule_forchild_under_loadchildren() {
         rows("tests/fixtures/ngmodule"),
         vec![
             "/ | eager | HomeComponent | ",
+            "/labs | eager | HomeComponent | betaGuard,stableGuard",
             "/billing/invoices | lazy | InvoicesComponent | adminOnly",
         ]
+    );
+}
+
+#[test]
+fn next_middleware_without_matcher_covers_every_path() {
+    assert_eq!(
+        rows("tests/fixtures/next-all"),
+        vec!["/ | page | app/page.tsx | middleware"]
     );
 }
