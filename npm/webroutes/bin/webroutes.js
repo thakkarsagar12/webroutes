@@ -13,4 +13,5 @@ try {
   process.exit(1);
 }
 const run = spawnSync(bin, process.argv.slice(2), { stdio: 'inherit' });
+if (run.error) console.error(`webroutes: could not run ${bin}: ${run.error.message}`);
 process.exit(run.status ?? 1);
