@@ -1,0 +1,65 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Result, bail};
+use ngroutes::Route;
+
+const USAGE: &str = "usage: ngroutes <angular-project-dir> [--format table|csv|json]";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("ngroutes: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (dir, format) = parse_args(&args)?;
+    let routes = ngroutes::scan_project(&dir)?;
+    let out = match format.as_str() {
+        "json" => serde_json::to_string_pretty(&routes)?,
+        "csv" => render(&routes, ","),
+        _ => render(&routes, " | "),
+    };
+    println!("{out}");
+    Ok(())
+}
+
+fn parse_args(args: &[String]) -> Result<(PathBuf, String)> {
+    let mut dir = None;
+    let mut format = "table".to_string();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--format" => format = it.next().cloned().unwrap_or_default(),
+            "-h" | "--help" => bail!("{USAGE}"),
+            other => dir = Some(PathBuf::from(other)),
+        }
+    }
+    match (dir, format.as_str()) {
+        (Some(d), "table" | "csv" | "json") => Ok((d, format)),
+        _ => bail!("{USAGE}"),
+    }
+}
+
+fn render(routes: &[Route], sep: &str) -> String {
+    let header = ["path", "kind", "target", "guards", "source"].join(sep);
+    let rows = routes.iter().map(|r| {
+        [
+            r.path.as_str(),
+            r.kind.label(),
+            &r.target,
+            &r.guards.join(" "),
+            &r.source,
+        ]
+        .join(sep)
+    });
+    std::iter::once(header)
+        .chain(rows)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
