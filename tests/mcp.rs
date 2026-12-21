@@ -47,3 +47,33 @@ fn unknown_method_is_a_jsonrpc_error() {
     let r = call(json!({"jsonrpc": "2.0", "id": 5, "method": "nope"}));
     assert_eq!(r["error"]["code"], -32601);
 }
+
+#[test]
+fn invalid_json_is_a_parse_error() {
+    let out = webroutes::mcp::handle("{not json").expect("parse errors get a reply");
+    let r: Value = serde_json::from_str(&out).expect("reply is JSON");
+    assert_eq!(r["error"]["code"], -32700);
+}
+
+#[test]
+fn unknown_tool_and_missing_folder_are_tool_errors() {
+    let r = call(
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "nope", "arguments": {}}}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    let r = call(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "list_routes", "arguments": {"project_dir": "tests/fixtures/does-not-exist"}}}));
+    assert_eq!(r["result"]["isError"], true);
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not a folder")
+    );
+}
+
+#[test]
+fn initialize_falls_back_to_a_default_protocol_version() {
+    let r = call(json!({"jsonrpc": "2.0", "id": 8, "method": "initialize"}));
+    assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+}

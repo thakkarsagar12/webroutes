@@ -53,3 +53,16 @@ fn global_middleware(root: &Path) -> Vec<String> {
         .filter_map(|r| stem(r).strip_suffix(".global").map(String::from))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint_name;
+
+    #[test]
+    fn method_suffix_is_dropped() {
+        assert_eq!(endpoint_name("hello.get"), "hello");
+        assert_eq!(endpoint_name("users.post"), "users");
+        assert_eq!(endpoint_name("feed.xml"), "feed.xml");
+        assert_eq!(endpoint_name("index"), "index");
+    }
+}

@@ -40,6 +40,8 @@ fn nuxt_pages_and_server_api() {
             "/ | page | pages/index.vue | auth",
             "/*slug | page | pages/[...slug].vue | auth",
             "/api/hello | api | server/api/hello.ts | ",
+            "/api/users | api | server/api/users/index.get.ts | ",
+            "/sitemap.xml | api | server/routes/sitemap.xml.ts | ",
             "/users | page | pages/users/index.vue | auth",
             "/users/:id | page | pages/users/[id].vue | auth",
         ]
@@ -64,10 +66,10 @@ fn astro_pages_and_endpoints() {
     assert_eq!(
         rows("tests/fixtures/astro"),
         vec![
-            "/ | page | src/pages/index.astro | ",
-            "/about | page | src/pages/about.md | ",
-            "/posts/:slug | page | src/pages/posts/[slug].astro | ",
-            "/rss.xml | api | src/pages/rss.xml.ts | ",
+            "/ | page | src/pages/index.astro | middleware",
+            "/about | page | src/pages/about.md | middleware",
+            "/posts/:slug | page | src/pages/posts/[slug].astro | middleware",
+            "/rss.xml | api | src/pages/rss.xml.ts | middleware",
         ]
     );
 }
@@ -82,6 +84,25 @@ fn vue_router_routes() {
             "/account/settings | lazy | Settings | requireAuth",
             "/old | redirect | /about | ",
             "/:pathMatch(.*)* | lazy | NotFound | ",
+        ]
+    );
+}
+
+#[test]
+fn next_middleware_without_matcher_covers_every_path() {
+    assert_eq!(
+        rows("tests/fixtures/next-src"),
+        vec!["/dash | page | src/app/dash/page.tsx | middleware"]
+    );
+}
+
+#[test]
+fn angular_ngmodule_forchild_under_loadchildren() {
+    assert_eq!(
+        rows("tests/fixtures/ngmodule"),
+        vec![
+            "/ | eager | HomeComponent | ",
+            "/billing/invoices | lazy | InvoicesComponent | adminOnly",
         ]
     );
 }

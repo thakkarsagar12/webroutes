@@ -113,3 +113,19 @@ fn matches(pattern: &str, path: &str) -> bool {
     }
     prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::matches;
+
+    #[test]
+    fn matcher_prefixes() {
+        assert!(matches("/shop/:path*", "/shop"));
+        assert!(matches("/shop/:path*", "/shop/:id"));
+        assert!(!matches("/shop/:path*", "/shopping"));
+        assert!(matches("/about", "/about"));
+        assert!(!matches("/about", "/about/team"));
+        assert!(matches("/", "/anything"));
+        assert!(matches("/((?!api|_next).*)", "/dashboard"));
+    }
+}
