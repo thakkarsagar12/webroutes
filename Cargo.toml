@@ -1,10 +1,10 @@
 [package]
-name = "web-routes"
-version = "0.1.2"
+name = "webroutes"
+version = "0.1.1"
 edition = "2024"
 description = "List every route of a web app from source (Angular, Vue, Next.js, Nuxt, SvelteKit, Astro): path, kind, guards, file and line."
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/thakkarsagar12/web-routes"
+repository = "https://github.com/thakkarsagar12/webroutes"
 keywords = ["routes", "angular", "nextjs", "vue", "sveltekit"]
 categories = ["command-line-utilities", "development-tools"]
 

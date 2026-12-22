@@ -2,7 +2,7 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_web-routes"))
+    Command::new(env!("CARGO_BIN_EXE_webroutes"))
         .args(args)
         .output()
         .expect("binary runs")
@@ -51,7 +51,7 @@ fn bad_arguments_fail_with_usage() {
         let o = run(&args);
         assert!(!o.status.success(), "{args:?} should fail");
         assert!(
-            String::from_utf8_lossy(&o.stderr).contains("usage: web-routes"),
+            String::from_utf8_lossy(&o.stderr).contains("usage: webroutes"),
             "{args:?}"
         );
     }
@@ -66,7 +66,7 @@ fn missing_folder_exits_1() {
 
 #[test]
 fn mcp_mode_serves_over_stdin_and_stdout() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_web-routes"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_webroutes"))
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

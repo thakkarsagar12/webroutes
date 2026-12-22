@@ -1,5 +1,5 @@
 # Runs when a tag like v0.1.0 is pushed. Builds 5 binaries, then publishes
-# web-routes to crates.io and npm. npm uses trusted publishing (OIDC); crates.io needs the CARGO_TOKEN secret.
+# webroutes to crates.io and npm. npm uses trusted publishing (OIDC); crates.io needs the CARGO_TOKEN secret.
 name: release
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       - shell: bash
         run: |
           os=${{ matrix.npm }}; cpu=${os#*-}; os=${os%-*}
-          exe=target/${{ matrix.target }}/release/web-routes; [ "$os" = windows ] && exe=$exe.exe
+          exe=target/${{ matrix.target }}/release/webroutes; [ "$os" = windows ] && exe=$exe.exe
           sh npm/make-platform.sh "$os" "$cpu" "$exe" "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.npm }}", path: "npm/dist" }
@@ -44,24 +44,15 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
       - name: Publish platform packages, then the main package
-        # OIDC first; NPM_TOKEN is only a fallback for the first publish of a new package name
-        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
         run: |
           npm install -g npm@latest   # trusted publishing needs npm 11.5.1 or later
           # upload-artifact drops file modes; restore the executable bit
-          chmod +x npm/dist/*/bin/web-routes
+          chmod +x npm/dist/*/bin/webroutes
           # skip versions already on npm, so a failed run can simply be run again
           pub() { n=$(node -p "require('./$1/package.json').name+'@'+require('./$1/package.json').version"); npm view "$n" version >/dev/null 2>&1 && echo "skip $n" || npm publish --access public "$1"; }
           for d in npm/dist/*/; do pub "${d%/}"; done
-          cp README.md LICENSE-MIT LICENSE-APACHE npm/web-routes/
-          pub ./npm/web-routes
-      - name: Deprecate the old webroutes packages (needs NPM_TOKEN; skipped without it)
-        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }
-        run: |
-          [ -z "$NODE_AUTH_TOKEN" ] && { echo "no NPM_TOKEN, skipping"; exit 0; }
-          for p in webroutes webroutes-darwin-arm64 webroutes-darwin-x64 webroutes-linux-arm64 webroutes-linux-x64 webroutes-windows-x64; do
-            npm deprecate "$p" "Renamed to web-routes: npx web-routes" || true
-          done
+          cp README.md LICENSE-MIT LICENSE-APACHE npm/webroutes/
+          pub ./npm/webroutes
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish to crates.io (skipped when CARGO_TOKEN is not set)
         env: { CARGO_REGISTRY_TOKEN: "${{ secrets.CARGO_TOKEN }}" }
