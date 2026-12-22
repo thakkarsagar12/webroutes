@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 fn call(req: Value) -> Value {
-    let out = webroutes::mcp::handle(&req.to_string()).expect("request gets a reply");
+    let out = web_routes::mcp::handle(&req.to_string()).expect("request gets a reply");
     serde_json::from_str(&out).expect("reply is JSON")
 }
 
@@ -11,14 +11,14 @@ fn initialize_announces_tools() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
     );
     assert_eq!(r["id"], 1);
-    assert_eq!(r["result"]["serverInfo"]["name"], "webroutes");
+    assert_eq!(r["result"]["serverInfo"]["name"], "web-routes");
     assert!(r["result"]["capabilities"]["tools"].is_object());
 }
 
 #[test]
 fn notifications_get_no_reply() {
     let req = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    assert!(webroutes::mcp::handle(&req.to_string()).is_none());
+    assert!(web_routes::mcp::handle(&req.to_string()).is_none());
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn unknown_method_is_a_jsonrpc_error() {
 
 #[test]
 fn invalid_json_is_a_parse_error() {
-    let out = webroutes::mcp::handle("{not json").expect("parse errors get a reply");
+    let out = web_routes::mcp::handle("{not json").expect("parse errors get a reply");
     let r: Value = serde_json::from_str(&out).expect("reply is JSON");
     assert_eq!(r["error"]["code"], -32700);
 }

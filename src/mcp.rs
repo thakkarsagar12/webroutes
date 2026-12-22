@@ -48,7 +48,7 @@ fn initialize(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": {} },
-        "serverInfo": { "name": "webroutes", "version": env!("CARGO_PKG_VERSION") },
+        "serverInfo": { "name": "web-routes", "version": env!("CARGO_PKG_VERSION") },
     })
 }
 

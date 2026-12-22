@@ -1,4 +1,4 @@
-# webroutes
+# web-routes
 
 List every route of a web app from its source code.
 
@@ -11,15 +11,15 @@ It reads the code. It does not run the app or need a browser.
 ## Use
 
 ```sh
-npx webroutes path/to/app                     # no install needed
-npm install -g webroutes                      # or install it
-cargo install webroutes                       # or build from source
+npx web-routes path/to/app                     # no install needed
+npm install -g web-routes                      # or install it
+cargo install web-routes                       # or build from source
 ```
 
 ```sh
-webroutes path/to/app                 # table
-webroutes path/to/app --format csv    # open in a spreadsheet
-webroutes path/to/app --format json
+web-routes path/to/app                 # table
+web-routes path/to/app --format csv    # open in a spreadsheet
+web-routes path/to/app --format json
 ```
 
 Example output:
@@ -38,17 +38,17 @@ you want.
 
 ## Use from an AI agent (MCP)
 
-`webroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
+`web-routes mcp` runs an MCP server on stdio with one tool, `list_routes`.
 It works for every framework above.
 It takes `project_dir` (absolute path) and returns the route table as JSON.
 
 Claude Code:
 
 ```sh
-claude mcp add webroutes -- npx -y webroutes mcp
+claude mcp add web-routes -- npx -y web-routes mcp
 ```
 
-Any other MCP client: run the command `webroutes` with the argument `mcp`.
+Any other MCP client: run the command `web-routes` with the argument `mcp`.
 
 ## Frameworks
 

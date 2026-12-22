@@ -1,7 +1,7 @@
 use std::path::Path;
 
 fn rows(dir: &str) -> Vec<String> {
-    let table = webroutes::scan_project(Path::new(dir)).expect("fixture scans");
+    let table = web_routes::scan_project(Path::new(dir)).expect("fixture scans");
     table
         .iter()
         .map(|r| {
