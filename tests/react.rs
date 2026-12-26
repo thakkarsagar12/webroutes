@@ -102,3 +102,11 @@ fn create_routes_from_elements() {
         ]
     );
 }
+
+#[test]
+fn two_routers_over_one_table_list_each_route_once() {
+    assert_eq!(
+        rows("react-ternary"),
+        vec!["/one | eager | One | ", "/two | eager | Two | ",]
+    );
+}

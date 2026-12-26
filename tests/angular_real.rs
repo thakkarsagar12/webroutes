@@ -63,3 +63,30 @@ fn an_empty_path_means_the_parent_path() {
         vec!["/a | eager | AComponent | ", "/a | eager | BComponent | ",]
     );
 }
+
+#[test]
+fn a_matcher_without_a_path_is_a_question_mark_segment() {
+    assert_eq!(
+        rows("ng-matcher"),
+        vec!["/admin/? | eager | UsersComponent | ",]
+    );
+}
+
+#[test]
+fn other_for_root_calls_do_not_hide_the_router_table() {
+    assert_eq!(
+        rows("ng-forroot"),
+        vec!["/home | eager | HomeComponent | ",]
+    );
+}
+
+#[test]
+fn a_conditional_spread_lists_both_branches() {
+    assert_eq!(
+        rows("ng-spread"),
+        vec![
+            "/modern | eager | ModernComponent | ",
+            "/legacy | eager | LegacyComponent | ",
+        ]
+    );
+}
