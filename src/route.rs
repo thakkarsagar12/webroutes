@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 /// How a page reaches the browser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Compiled into the bundle of its parent.
@@ -29,7 +29,7 @@ impl Kind {
 }
 
 /// One reachable URL pattern of the app.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Route {
     pub path: String,
     pub kind: Kind,
@@ -51,6 +51,9 @@ pub fn slash_path(p: &std::path::Path) -> String {
 mod slash_tests {
     #[test]
     fn backslashes_become_slashes() {
-        assert_eq!(super::slash_path(std::path::Path::new(r"src\app\a.ts")), "src/app/a.ts");
+        assert_eq!(
+            super::slash_path(std::path::Path::new(r"src\app\a.ts")),
+            "src/app/a.ts"
+        );
     }
 }

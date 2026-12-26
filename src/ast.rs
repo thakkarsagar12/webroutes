@@ -46,24 +46,28 @@ pub fn call_name(node: &Value) -> Option<&str> {
 /// Value of property `key` in an object literal.
 pub fn prop<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
     let list = obj["properties"].as_array()?;
-    list.iter()
-        .find(|p| {
-            p["type"] == "Property"
-                && (ident(&p["key"]) == Some(key) || str_value(&p["key"]) == Some(key))
-        })
-        .map(|p| &p["value"])
+    list.iter().find(|p| has_key(p, key)).map(|p| &p["value"])
 }
 
-/// Name and first argument of every call in `node` named one of `names`, in source order.
-/// Calls without arguments, e.g. `forRoot()`, are skipped.
-pub fn find_calls(node: &Value, names: &[&str]) -> Vec<(String, Value)> {
+/// Is `property` of an object literal written as `key: ...`?
+pub fn has_key(property: &Value, key: &str) -> bool {
+    property["type"] == "Property"
+        && (ident(&property["key"]) == Some(key) || str_value(&property["key"]) == Some(key))
+}
+
+/// Every call in `node` named one of `names`, in source order. Calls without arguments,
+/// e.g. `forRoot()`, are skipped.
+pub fn find_calls<'a>(node: &'a Value, names: &[&str]) -> Vec<&'a Value> {
     match node {
         Value::Object(map) => {
-            let name = call_name(node).filter(|n| names.contains(n));
-            if let (Some(name), Some(arg)) = (name, node["arguments"].get(0)) {
-                return vec![(name.to_string(), arg.clone())];
+            let named = call_name(node).is_some_and(|n| names.contains(&n));
+            if named && node["arguments"].get(0).is_some() {
+                return vec![node];
             }
-            map.values().flat_map(|v| find_calls(v, names)).collect()
+            // The keys of a JSON object are sorted by name: `alternate` before `consequent`.
+            let mut calls: Vec<_> = map.values().flat_map(|v| find_calls(v, names)).collect();
+            calls.sort_by_key(|call| call["start"].as_u64());
+            calls
         }
         Value::Array(items) => items.iter().flat_map(|v| find_calls(v, names)).collect(),
         _ => Vec::new(),

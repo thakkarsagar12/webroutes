@@ -1,5 +1,5 @@
 //! Import aliases from `tsconfig.json`: `paths`, `baseUrl`, `extends` and `references`.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -11,15 +11,18 @@ type Patterns = Vec<(String, Vec<String>)>;
 
 /// The alias settings of one config after `extends` and `references`.
 #[derive(Default)]
-struct Aliases {
+pub struct Aliases {
     base_url: Option<PathBuf>,
     /// Folder of the config that declares `paths`, and its entries.
     paths: Option<(PathBuf, Patterns)>,
 }
 
+/// Alias settings already read, by config file.
+pub type Cache = HashMap<PathBuf, Aliases>;
+
 /// Paths (without extension) that the non-relative import `spec`, written in `dir`,
 /// can stand for. Best match first; empty when no alias applies.
-pub fn alias_targets(dir: &Path, spec: &str) -> Vec<PathBuf> {
+pub fn alias_targets(dir: &Path, spec: &str, cache: &mut Cache) -> Vec<PathBuf> {
     let Some(config) = dir
         .ancestors()
         .map(|d| d.join("tsconfig.json"))
@@ -27,13 +30,15 @@ pub fn alias_targets(dir: &Path, spec: &str) -> Vec<PathBuf> {
     else {
         return Vec::new();
     };
-    let aliases = load(&config, &mut HashSet::new());
+    let aliases = cache
+        .entry(config)
+        .or_insert_with_key(|file| load(file, &mut HashSet::new()));
     let mut out = Vec::new();
     if let Some((declared_in, patterns)) = &aliases.paths {
         let from = aliases.base_url.as_ref().unwrap_or(declared_in);
         out.extend(matching(patterns, spec).iter().map(|t| from.join(t)));
     }
-    out.extend(aliases.base_url.map(|b| b.join(spec)));
+    out.extend(aliases.base_url.as_ref().map(|b| b.join(spec)));
     out
 }
 

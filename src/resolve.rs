@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::ast::{call_name, ident, member_name, prop, str_value, unwrap};
+use crate::ast::{call_name, find_calls, has_key, ident, member_name, prop, str_value, unwrap};
 use crate::react;
 use crate::route::{Kind, Route};
 use crate::source::{SourceFile, resolve_module};
+use crate::tsconfig::Cache;
 
 /// Angular guard keys, plus Vue Router's `beforeEnter`.
 const GUARD_KEYS: [&str; 5] = [
@@ -20,6 +21,8 @@ const GUARD_KEYS: [&str; 5] = [
 
 /// Names followed for one constant before giving up (stops circular imports).
 const MAX_HOPS: u8 = 32;
+
+const NOT_FOLLOWED: &str = "this code is not followed, routes may be missing";
 
 /// A route object plus the file it was written in.
 struct Found {
@@ -38,8 +41,13 @@ struct Scope {
 
 pub struct Resolver {
     root: PathBuf,
-    files: HashMap<PathBuf, SourceFile>,
-    pub routes: Vec<Route>,
+    files: HashMap<PathBuf, Rc<SourceFile>>,
+    aliases: Cache,
+    /// Names and route objects being followed now; meeting one again means a circle.
+    active: Vec<(PathBuf, String)>,
+    routes: Vec<Route>,
+    /// Places where routes may be missing, as `file:line: reason`.
+    pub warnings: Vec<String>,
 }
 
 impl Resolver {
@@ -47,238 +55,335 @@ impl Resolver {
         Self {
             root: root.to_path_buf(),
             files: HashMap::new(),
+            aliases: Cache::new(),
+            active: Vec::new(),
             routes: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 
-    fn file(&mut self, path: &Path) -> Result<&SourceFile> {
-        if !self.files.contains_key(path) {
-            let loaded = SourceFile::load(path)?;
-            self.files.insert(path.to_path_buf(), loaded);
+    /// The parsed file. One that cannot be read counts as empty and gives a warning.
+    pub fn file(&mut self, path: &Path) -> Rc<SourceFile> {
+        if let Some(known) = self.files.get(path) {
+            return known.clone();
         }
-        Ok(&self.files[path])
+        let (loaded, error) = match SourceFile::load(path) {
+            Ok(loaded) => (Rc::new(loaded), None),
+            Err(e) => (Rc::default(), Some(e)),
+        };
+        self.files.insert(path.to_path_buf(), loaded.clone());
+        if let Some(e) = error {
+            self.warn(path, &Value::Null, &format!("file skipped, {e:#}"));
+        }
+        loaded
     }
 
-    /// Walk the route array `expr` found in `file`.
-    pub fn walk_root(&mut self, expr: &Value, file: &Path) -> Result<()> {
+    /// Note that routes may be missing at `node` in `file`.
+    pub fn warn(&mut self, file: &Path, node: &Value, message: &str) {
+        let warning = format!("{}: {message}", self.source_of(node, file));
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
+    }
+
+    /// Rows of the table passed to a root call such as `provideRouter(table)`.
+    pub fn walk_call(&mut self, call: &Value, file: &Path) -> Vec<Route> {
+        let arg = &call["arguments"][0];
+        // Vue: createRouter({ routes: [...] }); Angular passes the array itself.
+        let table = match call_name(call) {
+            Some("createRouter") => prop(arg, "routes").unwrap_or(arg),
+            _ => arg,
+        };
+        let warned = self.warnings.len();
+        let rows = self.walk_root(table, file);
+        if rows.is_empty() && !is_router_call(call) {
+            self.warnings.truncate(warned);
+        }
+        rows
+    }
+
+    /// Rows of the route table `expr` found in `file`.
+    pub fn walk_root(&mut self, expr: &Value, file: &Path) -> Vec<Route> {
         let scope = Scope {
             prefix: String::new(),
             guards: Vec::new(),
             lazy: false,
         };
-        self.walk(expr, file, &scope)
+        self.walk(expr, file, &scope);
+        std::mem::take(&mut self.routes)
     }
 
-    fn walk(&mut self, expr: &Value, file: &Path, scope: &Scope) -> Result<()> {
-        for found in self.routes_of(expr, file)? {
+    fn walk(&mut self, expr: &Value, file: &Path, scope: &Scope) {
+        let found = self.routes_of(expr, file);
+        self.visit_all(found, scope);
+    }
+
+    fn visit_all(&mut self, found: Vec<Found>, scope: &Scope) {
+        for found in found {
             let mut inner = scope.clone();
-            inner.guards.extend(found.extra_guards.iter().cloned());
-            self.visit(&found.node, &found.file, &inner)?;
+            inner.guards.extend(found.extra_guards);
+            let key = (found.file, format!("offset {}", found.node["start"]));
+            if self.enter(&key, &found.node) {
+                self.visit(&found.node, &key.0, &inner);
+                self.active.pop();
+            }
         }
-        Ok(())
+    }
+
+    /// Start following `key`; `false`, with a warning, when that is already going on.
+    fn enter(&mut self, key: &(PathBuf, String), node: &Value) -> bool {
+        if self.active.contains(key) {
+            self.warn(&key.0, node, "circular routes are not followed");
+            return false;
+        }
+        self.active.push(key.clone());
+        true
     }
 
     /// Expand an expression into the route objects it stands for.
-    fn routes_of(&mut self, expr: &Value, file: &Path) -> Result<Vec<Found>> {
+    fn routes_of(&mut self, expr: &Value, file: &Path) -> Vec<Found> {
         let expr = unwrap(expr);
         match expr["type"].as_str().unwrap_or("") {
             "ArrayExpression" => self.routes_of_array(expr, file),
-            "Identifier" => self.routes_of_name(ident(expr).unwrap_or(""), file),
+            "Identifier" => self.routes_of_name(expr, file),
             "CallExpression" if member_name(&expr["callee"]) == Some("map") => {
-                let mut found = self.routes_of(&expr["callee"]["object"], file)?;
-                let added = guards_in(&map_body(expr));
-                found
-                    .iter_mut()
-                    .for_each(|f| f.extra_guards.extend(added.iter().cloned()));
-                Ok(found)
+                self.routes_of_map(expr, file)
             }
             "CallExpression" if call_name(expr) == Some("createRoutesFromElements") => {
                 self.routes_of(&expr["arguments"][0], file)
             }
             "ConditionalExpression" => {
-                let mut found = self.routes_of(&expr["consequent"], file)?;
-                found.extend(self.routes_of(&expr["alternate"], file)?);
-                Ok(found)
+                let mut found = self.routes_of(&expr["consequent"], file);
+                found.extend(self.routes_of(&expr["alternate"], file));
+                found
             }
-            "JSXElement" | "JSXFragment" => Ok(found_in(react::route_objects(expr), file)),
-            _ => Ok(Vec::new()),
+            "JSXElement" | "JSXFragment" => {
+                let (routes, unknown): (Vec<_>, Vec<_>) = react::route_objects(expr)
+                    .into_iter()
+                    .partition(|n| n["type"] == "ObjectExpression");
+                for node in unknown {
+                    self.warn(file, &node, NOT_FOLLOWED);
+                }
+                found_in(routes, file)
+            }
+            _ => {
+                self.warn(file, expr, NOT_FOLLOWED);
+                Vec::new()
+            }
         }
     }
 
-    fn routes_of_array(&mut self, expr: &Value, file: &Path) -> Result<Vec<Found>> {
+    fn routes_of_array(&mut self, expr: &Value, file: &Path) -> Vec<Found> {
         let mut out = Vec::new();
-        for el in expr["elements"].as_array().cloned().unwrap_or_default() {
-            let el = unwrap(&el);
+        for el in expr["elements"].as_array().into_iter().flatten() {
+            let el = unwrap(el);
             match el["type"].as_str().unwrap_or("") {
                 "ObjectExpression" => out.extend(found_in(vec![el.clone()], file)),
-                "SpreadElement" => out.extend(self.routes_of(&el["argument"], file)?),
-                _ => out.extend(self.routes_of(el, file)?),
+                "SpreadElement" => out.extend(self.routes_of(&el["argument"], file)),
+                _ => out.extend(self.routes_of(el, file)),
             }
         }
-        Ok(out)
+        out
+    }
+
+    /// `routes.map((r) => ({ ...r, canActivate: [guard] }))`. A mapping that can change
+    /// the paths adds a spread to each route, which makes its path `?`.
+    fn routes_of_map(&mut self, call: &Value, file: &Path) -> Vec<Found> {
+        let mut found = self.routes_of(&call["callee"]["object"], file);
+        let body = map_body(call);
+        let added = guards_in(body);
+        let keeps_path = body["properties"].as_array().is_some_and(|list| {
+            let spreads = list.iter().filter(|p| p["type"] == "SpreadElement").count();
+            spreads == 1 && !list.iter().any(|p| has_key(p, "path"))
+        });
+        for f in &mut found {
+            f.extra_guards.extend(added.iter().cloned());
+            if let (false, Some(list)) = (keeps_path, f.node["properties"].as_array_mut()) {
+                list.push(json!({"type": "SpreadElement"}));
+            }
+        }
+        found
     }
 
     /// Follow a name to its declaration, in this file or through an import.
-    fn routes_of_name(&mut self, name: &str, file: &Path) -> Result<Vec<Found>> {
-        let src = self.file(file)?;
-        if let Some(init) = src.decls.get(name).cloned() {
-            return self.routes_of(&init, file);
+    fn routes_of_name(&mut self, node: &Value, file: &Path) -> Vec<Found> {
+        let name = ident(node).unwrap_or("");
+        let key = (file.to_path_buf(), name.to_string());
+        if !self.enter(&key, node) {
+            return Vec::new();
         }
-        match self.import_target(name, file)? {
-            Some((target, exported)) => self.routes_of_export(&target, &exported),
-            None => Ok(Vec::new()),
-        }
+        let src = self.file(file);
+        let found = if let Some(init) = src.decls.get(name) {
+            self.routes_of(init, file)
+        } else if let Some((target, exported)) = self.import_target(name, file) {
+            self.routes_of_export(&target, &exported)
+        } else {
+            self.warn(file, node, &format!("cannot follow `{name}`"));
+            Vec::new()
+        };
+        self.active.pop();
+        found
     }
 
     /// File and exported name behind an imported name.
-    fn import_target(&mut self, name: &str, file: &Path) -> Result<Option<(PathBuf, String)>> {
-        let Some((spec, exported)) = self.file(file)?.imports.get(name).cloned() else {
-            return Ok(None);
-        };
-        Ok(resolve_module(dir_of(file), &spec).map(|target| (target, exported)))
+    fn import_target(&mut self, name: &str, file: &Path) -> Option<(PathBuf, String)> {
+        let src = self.file(file);
+        let (spec, exported) = src.imports.get(name)?;
+        let target = resolve_module(dir_of(file), spec, &mut self.aliases)?;
+        Some((target, exported.clone()))
     }
 
     /// Text of an expression that is constant in the source: a string, a constant's
     /// name, or a member of a constant object. `None` when it is only known at run time.
-    fn static_str(&mut self, expr: &Value, file: &Path) -> Result<Option<String>> {
-        let Some((value, _)) = self.value_of(expr, file, MAX_HOPS)? else {
-            return Ok(None);
-        };
-        let template = (value["type"] == "TemplateLiteral" && value["quasis"][1].is_null())
-            .then(|| value["quasis"][0]["value"]["cooked"].as_str())
-            .flatten();
-        Ok(str_value(&value).or(template).map(str::to_string))
+    fn static_str(&mut self, expr: &Value, file: &Path) -> Option<String> {
+        self.member_str(expr, &[], file, MAX_HOPS)
     }
 
-    /// Follow names and `a.b` members to the expression they stand for.
-    fn value_of(
-        &mut self,
-        expr: &Value,
-        file: &Path,
-        hops: u8,
-    ) -> Result<Option<(Value, PathBuf)>> {
+    /// Text at `expr.a.b`, where `keys` is `["b", "a"]`. The keys are carried along, so that
+    /// a large constant object is read in place and never copied.
+    fn member_str(&mut self, expr: &Value, keys: &[&str], file: &Path, hops: u8) -> Option<String> {
         let expr = unwrap(expr);
-        if hops == 0 {
-            return Ok(None);
-        }
+        let hops = hops.checked_sub(1)?;
         if let Some(name) = ident(expr) {
-            if let Some(init) = self.file(file)?.decls.get(name).cloned() {
-                return self.value_of(&init, file, hops - 1);
+            let src = self.file(file);
+            if let Some(init) = src.decls.get(name) {
+                return self.member_str(init, keys, file, hops);
             }
-            let Some((target, exported)) = self.import_target(name, file)? else {
-                return Ok(None);
-            };
+            let (target, exported) = self.import_target(name, file)?;
             let there = json!({"type": "Identifier", "name": exported});
-            return self.value_of(&there, &target, hops - 1);
+            return self.member_str(&there, keys, &target, hops);
         }
-        if expr["type"] != "MemberExpression" {
-            return Ok(Some((expr.clone(), file.to_path_buf())));
+        if expr["type"] == "MemberExpression" {
+            let keys = [keys, &[member_name(expr)?]].concat();
+            return self.member_str(&expr["object"], &keys, file, hops);
         }
-        let Some((object, home)) = self.value_of(&expr["object"], file, hops - 1)? else {
-            return Ok(None);
-        };
-        match member_name(expr).and_then(|key| prop(&object, key)) {
-            Some(value) => self.value_of(value, &home, hops - 1),
-            None => Ok(None),
+        if let Some((key, rest)) = keys.split_last() {
+            return self.member_str(prop(expr, key)?, rest, file, hops);
         }
+        let template = (expr["type"] == "TemplateLiteral" && expr["quasis"][1].is_null())
+            .then(|| expr["quasis"][0]["value"]["cooked"].as_str())
+            .flatten();
+        str_value(expr).or(template).map(str::to_string)
     }
 
     /// Routes exported as `name` from `file`, or its `RouterModule.forChild(...)` table.
-    fn routes_of_export(&mut self, file: &Path, name: &str) -> Result<Vec<Found>> {
-        let src = self.file(file)?;
+    fn routes_of_export(&mut self, file: &Path, name: &str) -> Vec<Found> {
+        let src = self.file(file);
+        // `export default AdminModule` stands for the name it exports.
+        let node = match src.decls.get(name) {
+            Some(value) if name == "default" && ident(value).is_some() => value.clone(),
+            _ => json!({"type": "Identifier", "name": name}),
+        };
+        let name = ident(&node).unwrap_or(name);
         if src.decls.contains_key(name) || src.imports.contains_key(name) {
-            return self.routes_of_name(name, file);
+            return self.routes_of_name(&node, file);
         }
-        for (_, arg) in crate::ast::find_calls(&src.ast, &["forChild"]) {
-            let found = self.routes_of(&arg, file)?;
+        let calls = find_calls(&src.ast, &["forChild"]);
+        for call in &calls {
+            let warned = self.warnings.len();
+            let found = self.routes_of(&call["arguments"][0], file);
             if !found.is_empty() {
-                return Ok(found);
+                return found;
+            }
+            if !is_router_call(call) {
+                self.warnings.truncate(warned);
             }
         }
-        Ok(Vec::new())
+        if !calls.iter().any(|call| is_router_call(call)) {
+            let message =
+                format!("no routes found for `{name}` (`export ... from` is not followed)");
+            self.warn(file, &node, &message);
+        }
+        Vec::new()
     }
 
-    fn visit(&mut self, node: &Value, file: &Path, scope: &Scope) -> Result<()> {
-        // `?` marks a path only known at run time, so it is never mistaken for the parent's.
-        let path = match prop(node, "path") {
-            Some(p) => self.static_str(p, file)?.unwrap_or("?".into()),
-            None if prop(node, "matcher").is_some() => "?".to_string(),
-            None => String::new(),
-        };
+    fn visit(&mut self, node: &Value, file: &Path, scope: &Scope) {
+        let path = self.path_of(node, file);
         if path == "**" {
-            return Ok(());
+            return;
         }
         let mut inner = scope.clone();
         inner.prefix = join(&scope.prefix, &path);
         inner.guards.extend(guards_in(node));
-        let source = self.source_of(node, file)?;
-        if let Some((kind, target)) = self.page_of(node, file, inner.lazy)? {
+        let source = self.source_of(node, file);
+        if let Some((kind, target)) = self.page_of(node, file, inner.lazy) {
             self.routes.push(row_for(kind, target, &inner, source));
         }
         if let Some(children) = prop(node, "children") {
-            self.walk(children, file, &inner)?;
+            self.walk(children, file, &inner);
         }
         if let Some(loader) = prop(node, "loadChildren") {
-            self.walk_lazy(loader, file, &inner)?;
+            self.walk_lazy(loader, file, inner);
         }
-        Ok(())
     }
 
-    fn walk_lazy(&mut self, loader: &Value, file: &Path, scope: &Scope) -> Result<()> {
+    /// The path written on a route object. `?` marks one only known at run time, so it is
+    /// never mistaken for the parent's path.
+    fn path_of(&mut self, node: &Value, file: &Path) -> String {
+        let list = node["properties"].as_array().map_or(&[][..], Vec::as_slice);
+        let is_spread = |p: &&Value| p["type"] == "SpreadElement";
+        if list.iter().any(|p| is_spread(&p)) {
+            let message =
+                "a spread in a route is not read: its path, page or guards may be missing";
+            self.warn(file, node, message);
+        }
+        // The last one wins: a spread after `path` can replace it.
+        let last = list.iter().rfind(|p| is_spread(p) || has_key(p, "path"));
+        match last {
+            Some(p) => self.static_str(&p["value"], file).unwrap_or("?".into()),
+            None if prop(node, "matcher").is_some() => "?".to_string(),
+            None => String::new(),
+        }
+    }
+
+    fn walk_lazy(&mut self, loader: &Value, file: &Path, mut scope: Scope) {
         let Some(import) = lazy_import(loader) else {
-            return Ok(());
+            return self.warn(file, loader, NOT_FOLLOWED);
         };
-        let Some(target) = resolve_module(dir_of(file), &import.spec) else {
-            return Ok(());
+        let Some(target) = resolve_module(dir_of(file), &import.spec, &mut self.aliases) else {
+            return self.warn(file, loader, &format!("cannot find `{}`", import.spec));
         };
-        let mut inner = scope.clone();
-        inner.lazy = true;
-        for found in
-            self.routes_of_export(&target, import.member.as_deref().unwrap_or("default"))?
-        {
-            let mut s = inner.clone();
-            s.guards.extend(found.extra_guards.iter().cloned());
-            self.visit(&found.node, &found.file, &s)?;
-        }
-        Ok(())
+        scope.lazy = true;
+        let name = import.member.as_deref().unwrap_or("default");
+        let found = self.routes_of_export(&target, name);
+        self.visit_all(found, &scope);
     }
 
-    fn source_of(&mut self, node: &Value, file: &Path) -> Result<String> {
-        let line = self.file(file)?.line_of(node);
+    fn source_of(&mut self, node: &Value, file: &Path) -> String {
+        let line = self.file(file).line_of(node);
         // A file reached through an alias can sit outside the project: `../../libs/x.ts`.
         let rel = self.root.ancestors().enumerate().find_map(|(up, dir)| {
             let rest = file.strip_prefix(dir).ok()?;
             Some("../".repeat(up) + &crate::route::slash_path(rest))
         });
         let shown = rel.unwrap_or_else(|| crate::route::slash_path(file));
-        Ok(format!("{shown}:{line}"))
+        format!("{shown}:{line}")
     }
 
     /// Kind and target of the page a route object opens; `None` when it only groups children.
-    fn page_of(&mut self, node: &Value, file: &Path, lazy: bool) -> Result<Option<(Kind, String)>> {
+    fn page_of(&mut self, node: &Value, file: &Path, lazy: bool) -> Option<(Kind, String)> {
         let redirect = prop(node, "redirectTo").or_else(|| prop(node, "redirect"));
         if let Some(to) = redirect.or_else(|| react::redirect_target(node)) {
-            let to = self.static_str(to, file)?.unwrap_or("?".into());
-            return Ok(Some((Kind::Redirect, to)));
+            let to = self.static_str(to, file).unwrap_or("?".into());
+            return Some((Kind::Redirect, to));
         }
         if let Some(loader) = prop(node, "loadComponent").or_else(|| prop(node, "lazy")) {
-            return Ok(Some((Kind::Lazy, lazy_label(loader))));
+            return Some((Kind::Lazy, lazy_label(loader)));
         }
         let component = prop(node, "component").or_else(|| prop(node, "Component"));
         let name = if let Some(c) = component.map(unwrap) {
             if c["type"] == "ArrowFunctionExpression" || lazy_import(c).is_some() {
-                return Ok(Some((Kind::Lazy, lazy_label(c))));
+                return Some((Kind::Lazy, lazy_label(c)));
             }
             ident(c)
-        } else if let Some(element) = prop(node, "element") {
-            react::element_name(react::page_element(element))
         } else {
-            return Ok(None);
+            react::element_name(react::page_element(prop(node, "element")?))
         };
-        let declared = name.and_then(|n| self.file(file).ok()?.decls.get(n));
+        let src = self.file(file);
+        let declared = name.and_then(|n| src.decls.get(n));
         let lazy = lazy || declared.and_then(lazy_import).is_some();
         let kind = if lazy { Kind::Lazy } else { Kind::Eager };
-        Ok(Some((kind, name.unwrap_or("?").to_string())))
+        Some((kind, name.unwrap_or("?").to_string()))
     }
 }
 
@@ -367,9 +472,17 @@ fn guard_names(expr: &Value) -> Vec<String> {
 }
 
 /// The object returned by the arrow in `routes.map((r) => ({ ... }))`.
-fn map_body(call: &Value) -> Value {
+fn map_body(call: &Value) -> &Value {
     let arrow = &call["arguments"][0];
-    unwrap(&arrow["body"]).clone()
+    unwrap(&arrow["body"])
+}
+
+/// Other libraries have a `forRoot` and `forChild` too, for example `StoreModule.forRoot(...)`.
+/// When such a call holds no routes, nothing is missing.
+fn is_router_call(call: &Value) -> bool {
+    let shared_name = matches!(call_name(call), Some("forRoot" | "forChild"));
+    let object = ident(&call["callee"]["object"]).unwrap_or("");
+    !shared_name || object.ends_with("RouterModule")
 }
 
 /// The module behind a lazy page, and the export taken from it (`None` = default).

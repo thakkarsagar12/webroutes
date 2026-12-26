@@ -36,11 +36,15 @@ path | kind | target | guards | source
 A page with an empty `guards` column has no guard. Check that this is what
 you want.
 
+Warnings go to stderr, one line for each place where routes may be missing:
+a file that cannot be read, or code that the tool cannot follow.
+
 ## Use from an AI agent (MCP)
 
 `webroutes mcp` runs an MCP server on stdio with one tool, `list_routes`.
 It works for every framework above.
 It takes `project_dir` (absolute path) and returns the route table as JSON.
+Warnings, if any, come as a second text block.
 
 Claude Code:
 
@@ -91,7 +95,10 @@ Planned: Remix, SolidStart, TanStack Router.
 - Import aliases from `tsconfig.json`: `paths`, `baseUrl`, `extends` and
   `references`.
 - A `?` in a path means that part is only known when the app runs, for
-  example a translated path or an Angular `matcher`.
+  example a translated path, an Angular `matcher`, or a spread that can hold
+  the path (`{ ...page, element: <Page /> }`).
+- A `.js` file with the same route table as a `.ts` file is a compiled copy.
+  It is not listed, and you get a warning.
 - Guards in `canActivate`, `canMatch`, `canActivateChild`, `canLoad` and
   Vue's `beforeEnter`, also inside `x || [guard]` and `c ? [a] : [b]`.
   Guards on a parent are added to every child.
@@ -100,6 +107,9 @@ Planned: Remix, SolidStart, TanStack Router.
 
 - Routes built at run time, for example from an API response, or with
   `list.map(toRoute)`. These routes are missing from the output.
+- `useRoutes(...)`, `cond && [...]` and `export ... from` files. You get a
+  warning, and these routes are missing from the output.
+- A function parameter with the same name as a constant: the constant is used.
 - A React `<Routes>` inside a page is listed from `/`, not from the path of
   that page.
 - React Router framework mode (`routes.ts`).

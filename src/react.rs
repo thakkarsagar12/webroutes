@@ -16,7 +16,8 @@ pub fn routes_elements(node: &Value) -> Vec<&Value> {
 }
 
 /// `<Route>` elements in `node` as route objects, looking through `<Routes>`,
-/// fragments, `{cond && ...}` and `{cond ? ... : ...}`.
+/// fragments, `{cond && ...}` and `{cond ? ... : ...}`. Any other child that can hold
+/// routes is returned as it is, so that the caller can warn about it.
 pub fn route_objects(node: &Value) -> Vec<Value> {
     let node = unwrap(node);
     match node["type"].as_str().unwrap_or("") {
@@ -31,7 +32,8 @@ pub fn route_objects(node: &Value) -> Vec<Value> {
             .into_iter()
             .flat_map(route_objects)
             .collect(),
-        _ => Vec::new(),
+        "JSXText" | "JSXEmptyExpression" | "Literal" | "" => Vec::new(),
+        _ => vec![node.clone()],
     }
 }
 
@@ -48,6 +50,9 @@ fn route_object(node: &Value) -> Value {
         .into_iter()
         .flatten()
         .filter_map(|a| {
+            if a["type"] == "JSXSpreadAttribute" {
+                return Some(json!({"type": "SpreadElement", "argument": a["argument"]}));
+            }
             let name = a["name"]["name"].as_str()?;
             Some(property(name, attribute_value(a).clone()))
         })

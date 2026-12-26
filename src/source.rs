@@ -1,16 +1,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::{Value, json};
 
+use crate::tsconfig::Cache;
+
 /// Source files that can hold routes.
 pub const EXTENSIONS: [&str; 4] = ["ts", "tsx", "jsx", "js"];
 
 /// One parsed source file, reduced to what route resolution needs.
+#[derive(Default)]
 pub struct SourceFile {
     text: String,
     pub ast: Value,
@@ -52,9 +55,9 @@ pub fn parse(text: &str, path: &Path) -> Result<Value> {
     // React projects often write JSX in plain `.js` files.
     let kind = kind.with_jsx(kind.is_jsx() || kind.is_javascript());
     let parsed = Parser::new(&allocator, text, kind).parse();
-    Ok(serde_json::from_str(
-        &parsed.program.to_estree_json(true, false),
-    )?)
+    ensure!(!parsed.fatal_error, "the code cannot be parsed");
+    serde_json::from_str(&parsed.program.to_estree_json(true, false))
+        .context("the code is nested too deep")
 }
 
 fn imports_of(stmt: &Value) -> Vec<(String, (String, String))> {
@@ -81,6 +84,10 @@ fn imports_of(stmt: &Value) -> Vec<(String, (String, String))> {
 
 fn decls_of(stmt: &Value) -> Vec<(String, Value)> {
     if stmt["type"] == "ExportDefaultDeclaration" {
+        // A class (an Angular module) holds its table in `forChild`, not in a value.
+        if stmt["declaration"]["type"] == "ClassDeclaration" {
+            return Vec::new();
+        }
         return vec![("default".to_string(), stmt["declaration"].clone())];
     }
     let decl = if stmt["type"] == "ExportNamedDeclaration" {
@@ -113,11 +120,11 @@ fn destructured(decl: &Value) -> Vec<(String, Value)> {
 }
 
 /// Resolve a module specifier, relative or through a `tsconfig.json` alias, to a source file.
-pub fn resolve_module(dir: &Path, spec: &str) -> Option<PathBuf> {
+pub fn resolve_module(dir: &Path, spec: &str, cache: &mut Cache) -> Option<PathBuf> {
     if spec.starts_with('.') {
         return source_file(&dir.join(spec));
     }
-    crate::tsconfig::alias_targets(dir, spec)
+    crate::tsconfig::alias_targets(dir, spec, cache)
         .iter()
         .find_map(|base| source_file(base))
 }
