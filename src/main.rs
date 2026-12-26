@@ -22,7 +22,10 @@ fn run() -> Result<()> {
         return Ok(webroutes::mcp::serve()?);
     }
     let (dir, format) = parse_args(&args)?;
-    let routes = webroutes::scan_project(&dir)?;
+    let (routes, warnings) = webroutes::scan_with_warnings(&dir)?;
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
     let out = match format.as_str() {
         "json" => serde_json::to_string_pretty(&routes)?,
         "csv" => render(&routes, ","),

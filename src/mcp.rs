@@ -55,7 +55,7 @@ fn initialize(params: &Value) -> Value {
 fn list_routes_tool() -> Value {
     json!({
         "name": "list_routes",
-        "description": "List every route of a web app from its source code (Angular, Vue Router, Next.js, Nuxt, SvelteKit, Astro): path, kind (eager, lazy, page, api or redirect), target, guards and file:line.",
+        "description": "List every route of a web app from its source code (Angular, Vue Router, React Router, Next.js, Nuxt, SvelteKit, Astro): path, kind (eager, lazy, page, api or redirect), target, guards and file:line.",
         "inputSchema": {
             "type": "object",
             "properties": { "project_dir": { "type": "string", "description": "Absolute path of the project folder (the one with package.json)." } },
@@ -71,8 +71,18 @@ fn call_tool(params: &Value) -> Value {
     let Some(dir) = params["arguments"]["project_dir"].as_str() else {
         return tool_result("project_dir is required", true);
     };
-    match crate::scan_project(Path::new(dir)).and_then(|r| Ok(serde_json::to_string(&r)?)) {
-        Ok(text) => tool_result(&text, false),
+    let scan = crate::scan_with_warnings(Path::new(dir));
+    match scan.and_then(|(rows, warnings)| Ok((serde_json::to_string(&rows)?, warnings))) {
+        Ok((text, warnings)) => {
+            let mut result = tool_result(&text, false);
+            if !warnings.is_empty() {
+                let text = format!("Routes may be missing:\n{}", warnings.join("\n"));
+                if let Some(content) = result["content"].as_array_mut() {
+                    content.push(json!({ "type": "text", "text": text }));
+                }
+            }
+            result
+        }
         Err(e) => tool_result(&format!("{e:#}"), true),
     }
 }

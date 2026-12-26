@@ -1,8 +1,6 @@
 //! Next.js: `app/` router (page and route files) and `pages/` router.
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::files::{
     dirs_below, ext, files_under, first_dir, first_file, row, sorted, stem, url_of,
 };
@@ -12,8 +10,8 @@ use crate::source::SourceFile;
 
 const PAGE_EXT: [&str; 6] = ["tsx", "jsx", "ts", "js", "mdx", "md"];
 
-pub fn scan(root: &Path) -> Result<Vec<Route>> {
-    let matchers = middleware_matchers(root)?;
+pub fn scan(root: &Path, warnings: &mut Vec<String>) -> Vec<Route> {
+    let matchers = middleware_matchers(root, warnings);
     let mut rows = Vec::new();
     if let Some(app) = first_dir(root, &["app", "src/app"]) {
         rows.extend(
@@ -37,7 +35,7 @@ pub fn scan(root: &Path) -> Result<Vec<Route>> {
             r.guards.push("middleware".into());
         }
     }
-    Ok(sorted(rows))
+    sorted(rows)
 }
 
 fn app_route(rel: &Path, base: &str) -> Option<Route> {
@@ -76,17 +74,21 @@ fn pages_route(rel: &Path, base: &str) -> Option<Route> {
 }
 
 /// `None` = no middleware. `Some([])` never happens: no matcher means every path.
-fn middleware_matchers(root: &Path) -> Result<Option<Vec<String>>> {
+fn middleware_matchers(root: &Path, warnings: &mut Vec<String>) -> Option<Vec<String>> {
     let names = [
         "middleware.ts",
         "middleware.js",
         "src/middleware.ts",
         "src/middleware.js",
     ];
-    let Some(file) = first_file(root, &names) else {
-        return Ok(None);
+    let file = first_file(root, &names)?;
+    let src = match SourceFile::load(&root.join(file)) {
+        Ok(src) => src,
+        Err(e) => {
+            warnings.push(format!("{file}: skipped, guards are missing: {e:#}"));
+            return None;
+        }
     };
-    let src = SourceFile::load(&root.join(file))?;
     let matcher = src
         .decls
         .get("config")
@@ -102,7 +104,7 @@ fn middleware_matchers(root: &Path) -> Result<Option<Vec<String>>> {
         Some(m) => str_value(&m).map(String::from).into_iter().collect(),
         None => vec!["/".into()],
     };
-    Ok(Some(list))
+    Some(list)
 }
 
 /// Does a middleware matcher such as `/shop/:path*` cover `path`?

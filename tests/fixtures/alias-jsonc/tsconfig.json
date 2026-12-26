@@ -1,0 +1,9 @@
+// line comment
+{
+  /* block comment */
+  "compilerOptions": {
+    "paths": {
+      "@app/*": ["./src/*",], // trailing commas
+    },
+  },
+}
