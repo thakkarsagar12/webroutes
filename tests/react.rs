@@ -110,3 +110,18 @@ fn two_routers_over_one_table_list_each_route_once() {
         vec!["/one | eager | One | ", "/two | eager | Two | ",]
     );
 }
+
+#[test]
+fn a_parent_trailing_splat_does_not_consume_the_child_path() {
+    assert_eq!(
+        rows("react-splat"),
+        vec![
+            "/* | eager | Shell | ",
+            "/video | eager | Video | ",
+            "/* | eager | Missing | ",
+            "/files/* | eager | Files | ",
+            "/files/* | eager | FileList | ",
+            "/files/edit | eager | Edit | ",
+        ]
+    );
+}
