@@ -1,1 +1,1 @@
-{ "extends": "./other.json" }
+{ "extends": "./other.json", "compilerOptions": { "paths": { "@app/*": ["./src/*"] } } }
