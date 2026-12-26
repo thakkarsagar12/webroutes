@@ -54,25 +54,19 @@ pub fn prop<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
         .map(|p| &p["value"])
 }
 
-/// First argument of the first call anywhere in `node` named one of `names`.
-pub fn find_call_arg(node: &Value, names: &[&str]) -> Option<Value> {
-    find_call(node, names).map(|(_, arg)| arg)
-}
-
-/// Name and first argument of the first call in `node` named one of `names`.
-pub fn find_call(node: &Value, names: &[&str]) -> Option<(String, Value)> {
+/// Name and first argument of every call in `node` named one of `names`, in source order.
+/// Calls without arguments, e.g. `forRoot()`, are skipped.
+pub fn find_calls(node: &Value, names: &[&str]) -> Vec<(String, Value)> {
     match node {
         Value::Object(map) => {
-            if let Some(n) = call_name(node).filter(|n| names.contains(n)) {
-                // A call without arguments (e.g. forRoot()) is skipped; keep searching.
-                if let Some(arg) = node["arguments"].get(0) {
-                    return Some((n.to_string(), arg.clone()));
-                }
+            let name = call_name(node).filter(|n| names.contains(n));
+            if let (Some(name), Some(arg)) = (name, node["arguments"].get(0)) {
+                return vec![(name.to_string(), arg.clone())];
             }
-            map.values().find_map(|v| find_call(v, names))
+            map.values().flat_map(|v| find_calls(v, names)).collect()
         }
-        Value::Array(items) => items.iter().find_map(|v| find_call(v, names)),
-        _ => None,
+        Value::Array(items) => items.iter().flat_map(|v| find_calls(v, names)).collect(),
+        _ => Vec::new(),
     }
 }
 

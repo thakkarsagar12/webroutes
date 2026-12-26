@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::ast::{call_name, ident, member_name, prop, str_value, unwrap};
+use crate::react;
 use crate::route::{Kind, Route};
 use crate::source::{SourceFile, resolve_module};
 
@@ -16,6 +17,9 @@ const GUARD_KEYS: [&str; 5] = [
     "canLoad",
     "beforeEnter",
 ];
+
+/// Names followed for one constant before giving up (stops circular imports).
+const MAX_HOPS: u8 = 32;
 
 /// A route object plus the file it was written in.
 struct Found {
@@ -88,6 +92,15 @@ impl Resolver {
                     .for_each(|f| f.extra_guards.extend(added.iter().cloned()));
                 Ok(found)
             }
+            "CallExpression" if call_name(expr) == Some("createRoutesFromElements") => {
+                self.routes_of(&expr["arguments"][0], file)
+            }
+            "ConditionalExpression" => {
+                let mut found = self.routes_of(&expr["consequent"], file)?;
+                found.extend(self.routes_of(&expr["alternate"], file)?);
+                Ok(found)
+            }
+            "JSXElement" | "JSXFragment" => Ok(found_in(react::route_objects(expr), file)),
             _ => Ok(Vec::new()),
         }
     }
@@ -97,11 +110,7 @@ impl Resolver {
         for el in expr["elements"].as_array().cloned().unwrap_or_default() {
             let el = unwrap(&el);
             match el["type"].as_str().unwrap_or("") {
-                "ObjectExpression" => out.push(Found {
-                    node: el.clone(),
-                    file: file.to_path_buf(),
-                    extra_guards: Vec::new(),
-                }),
+                "ObjectExpression" => out.extend(found_in(vec![el.clone()], file)),
                 "SpreadElement" => out.extend(self.routes_of(&el["argument"], file)?),
                 _ => out.extend(self.routes_of(el, file)?),
             }
@@ -115,10 +124,63 @@ impl Resolver {
         if let Some(init) = src.decls.get(name).cloned() {
             return self.routes_of(&init, file);
         }
-        let Some((target, exported)) = src.imports.get(name).cloned() else {
-            return Ok(Vec::new());
+        match self.import_target(name, file)? {
+            Some((target, exported)) => self.routes_of_export(&target, &exported),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// File and exported name behind an imported name.
+    fn import_target(&mut self, name: &str, file: &Path) -> Result<Option<(PathBuf, String)>> {
+        let Some((spec, exported)) = self.file(file)?.imports.get(name).cloned() else {
+            return Ok(None);
         };
-        self.routes_of_export(&target, &exported)
+        Ok(resolve_module(dir_of(file), &spec).map(|target| (target, exported)))
+    }
+
+    /// Text of an expression that is constant in the source: a string, a constant's
+    /// name, or a member of a constant object. `None` when it is only known at run time.
+    fn static_str(&mut self, expr: &Value, file: &Path) -> Result<Option<String>> {
+        let Some((value, _)) = self.value_of(expr, file, MAX_HOPS)? else {
+            return Ok(None);
+        };
+        let template = (value["type"] == "TemplateLiteral" && value["quasis"][1].is_null())
+            .then(|| value["quasis"][0]["value"]["cooked"].as_str())
+            .flatten();
+        Ok(str_value(&value).or(template).map(str::to_string))
+    }
+
+    /// Follow names and `a.b` members to the expression they stand for.
+    fn value_of(
+        &mut self,
+        expr: &Value,
+        file: &Path,
+        hops: u8,
+    ) -> Result<Option<(Value, PathBuf)>> {
+        let expr = unwrap(expr);
+        if hops == 0 {
+            return Ok(None);
+        }
+        if let Some(name) = ident(expr) {
+            if let Some(init) = self.file(file)?.decls.get(name).cloned() {
+                return self.value_of(&init, file, hops - 1);
+            }
+            let Some((target, exported)) = self.import_target(name, file)? else {
+                return Ok(None);
+            };
+            let there = json!({"type": "Identifier", "name": exported});
+            return self.value_of(&there, &target, hops - 1);
+        }
+        if expr["type"] != "MemberExpression" {
+            return Ok(Some((expr.clone(), file.to_path_buf())));
+        }
+        let Some((object, home)) = self.value_of(&expr["object"], file, hops - 1)? else {
+            return Ok(None);
+        };
+        match member_name(expr).and_then(|key| prop(&object, key)) {
+            Some(value) => self.value_of(value, &home, hops - 1),
+            None => Ok(None),
+        }
     }
 
     /// Routes exported as `name` from `file`, or its `RouterModule.forChild(...)` table.
@@ -127,24 +189,31 @@ impl Resolver {
         if src.decls.contains_key(name) || src.imports.contains_key(name) {
             return self.routes_of_name(name, file);
         }
-        let child = crate::ast::find_call_arg(&src.ast, &["forChild"]);
-        match child {
-            Some(arg) => self.routes_of(&arg, file),
-            None => Ok(Vec::new()),
+        for (_, arg) in crate::ast::find_calls(&src.ast, &["forChild"]) {
+            let found = self.routes_of(&arg, file)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
         }
+        Ok(Vec::new())
     }
 
     fn visit(&mut self, node: &Value, file: &Path, scope: &Scope) -> Result<()> {
-        let path = prop(node, "path").and_then(str_value).unwrap_or("");
+        // `?` marks a path only known at run time, so it is never mistaken for the parent's.
+        let path = match prop(node, "path") {
+            Some(p) => self.static_str(p, file)?.unwrap_or("?".into()),
+            None if prop(node, "matcher").is_some() => "?".to_string(),
+            None => String::new(),
+        };
         if path == "**" {
             return Ok(());
         }
         let mut inner = scope.clone();
-        inner.prefix = join(&scope.prefix, path);
+        inner.prefix = join(&scope.prefix, &path);
         inner.guards.extend(guards_in(node));
         let source = self.source_of(node, file)?;
-        if let Some(row) = row_for(node, &inner, source) {
-            self.routes.push(row);
+        if let Some((kind, target)) = self.page_of(node, file, inner.lazy)? {
+            self.routes.push(row_for(kind, target, &inner, source));
         }
         if let Some(children) = prop(node, "children") {
             self.walk(children, file, &inner)?;
@@ -156,16 +225,17 @@ impl Resolver {
     }
 
     fn walk_lazy(&mut self, loader: &Value, file: &Path, scope: &Scope) -> Result<()> {
-        let Some((spec, member)) = lazy_target(loader) else {
+        let Some(import) = lazy_import(loader) else {
             return Ok(());
         };
-        let dir = file.parent().unwrap_or(Path::new("."));
-        let Some(target) = resolve_module(dir, &spec) else {
+        let Some(target) = resolve_module(dir_of(file), &import.spec) else {
             return Ok(());
         };
         let mut inner = scope.clone();
         inner.lazy = true;
-        for found in self.routes_of_export(&target, &member)? {
+        for found in
+            self.routes_of_export(&target, import.member.as_deref().unwrap_or("default"))?
+        {
             let mut s = inner.clone();
             s.guards.extend(found.extra_guards.iter().cloned());
             self.visit(&found.node, &found.file, &s)?;
@@ -175,29 +245,44 @@ impl Resolver {
 
     fn source_of(&mut self, node: &Value, file: &Path) -> Result<String> {
         let line = self.file(file)?.line_of(node);
-        let rel = file.strip_prefix(&self.root).unwrap_or(file);
-        Ok(format!("{}:{line}", crate::route::slash_path(rel)))
+        // A file reached through an alias can sit outside the project: `../../libs/x.ts`.
+        let rel = self.root.ancestors().enumerate().find_map(|(up, dir)| {
+            let rest = file.strip_prefix(dir).ok()?;
+            Some("../".repeat(up) + &crate::route::slash_path(rest))
+        });
+        let shown = rel.unwrap_or_else(|| crate::route::slash_path(file));
+        Ok(format!("{shown}:{line}"))
+    }
+
+    /// Kind and target of the page a route object opens; `None` when it only groups children.
+    fn page_of(&mut self, node: &Value, file: &Path, lazy: bool) -> Result<Option<(Kind, String)>> {
+        let redirect = prop(node, "redirectTo").or_else(|| prop(node, "redirect"));
+        if let Some(to) = redirect.or_else(|| react::redirect_target(node)) {
+            let to = self.static_str(to, file)?.unwrap_or("?".into());
+            return Ok(Some((Kind::Redirect, to)));
+        }
+        if let Some(loader) = prop(node, "loadComponent").or_else(|| prop(node, "lazy")) {
+            return Ok(Some((Kind::Lazy, lazy_label(loader))));
+        }
+        let component = prop(node, "component").or_else(|| prop(node, "Component"));
+        let name = if let Some(c) = component.map(unwrap) {
+            if c["type"] == "ArrowFunctionExpression" || lazy_import(c).is_some() {
+                return Ok(Some((Kind::Lazy, lazy_label(c))));
+            }
+            ident(c)
+        } else if let Some(element) = prop(node, "element") {
+            react::element_name(react::page_element(element))
+        } else {
+            return Ok(None);
+        };
+        let declared = name.and_then(|n| self.file(file).ok()?.decls.get(n));
+        let lazy = lazy || declared.and_then(lazy_import).is_some();
+        let kind = if lazy { Kind::Lazy } else { Kind::Eager };
+        Ok(Some((kind, name.unwrap_or("?").to_string())))
     }
 }
 
-fn row_for(node: &Value, scope: &Scope, source: String) -> Option<Route> {
-    let redirect = prop(node, "redirectTo").or_else(|| prop(node, "redirect"));
-    let (kind, target) = if let Some(to) = redirect {
-        (Kind::Redirect, str_value(to).unwrap_or("?").to_string())
-    } else if let Some(c) =
-        prop(node, "component").filter(|c| unwrap(c)["type"] == "ArrowFunctionExpression")
-    {
-        (Kind::Lazy, lazy_target(c).map_or("?".into(), |(_, m)| m))
-    } else if let Some(c) = prop(node, "component") {
-        let kind = if scope.lazy { Kind::Lazy } else { Kind::Eager };
-        (kind, ident(unwrap(c)).unwrap_or("?").to_string())
-    } else {
-        let loader = prop(node, "loadComponent")?;
-        (
-            Kind::Lazy,
-            lazy_target(loader).map_or("?".into(), |(_, m)| m),
-        )
-    };
+fn row_for(kind: Kind, target: String, scope: &Scope, source: String) -> Route {
     let path = if scope.prefix.is_empty() {
         "/".to_string()
     } else {
@@ -205,13 +290,26 @@ fn row_for(node: &Value, scope: &Scope, source: String) -> Option<Route> {
     };
     let mut guards = scope.guards.clone();
     dedupe(&mut guards);
-    Some(Route {
+    Route {
         path,
         kind,
         target,
         guards,
         source,
-    })
+    }
+}
+
+fn found_in(nodes: Vec<Value>, file: &Path) -> Vec<Found> {
+    let found = |node| Found {
+        node,
+        file: file.to_path_buf(),
+        extra_guards: Vec::new(),
+    };
+    nodes.into_iter().map(found).collect()
+}
+
+fn dir_of(file: &Path) -> &Path {
+    file.parent().unwrap_or(Path::new("."))
 }
 
 fn join(prefix: &str, path: &str) -> String {
@@ -222,11 +320,12 @@ fn join(prefix: &str, path: &str) -> String {
             format!("/{}", abs.trim_end_matches('/'))
         };
     }
-    match (prefix.is_empty(), path.is_empty()) {
-        (_, true) => prefix.to_string(),
-        (true, false) => format!("/{path}"),
-        (false, false) => format!("{prefix}/{path}"),
+    if path.is_empty() {
+        return prefix.to_string();
     }
+    // React Router: a child's path takes the place of its parent's trailing `*`.
+    let prefix = prefix.strip_suffix("/*").unwrap_or(prefix);
+    format!("{prefix}/{path}")
 }
 
 /// Guard names on one route object.
@@ -273,24 +372,45 @@ fn map_body(call: &Value) -> Value {
     unwrap(&arrow["body"]).clone()
 }
 
-/// `() => import('./x').then((m) => m.Name)` -> ("./x", "Name").
-fn lazy_target(loader: &Value) -> Option<(String, String)> {
-    let body = unwrap(&unwrap(loader)["body"]);
-    let callee = &body["callee"];
-    let import = unwrap(&callee["object"]);
-    if member_name(callee) != Some("then") || import["type"] != "ImportExpression" {
-        let spec = str_value(&body["source"])?.to_string();
-        let name = std::path::Path::new(&spec)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("default")
-            .to_string();
-        return Some((spec, name));
+/// The module behind a lazy page, and the export taken from it (`None` = default).
+struct LazyImport {
+    spec: String,
+    member: Option<String>,
+}
+
+/// `() => import('./x')`, optionally with `.then((m) => m.Name)`, also inside
+/// `lazy(...)`, `defineAsyncComponent(...)` or its `{ loader }` form.
+fn lazy_import(loader: &Value) -> Option<LazyImport> {
+    let loader = unwrap(loader);
+    if matches!(call_name(loader), Some("lazy" | "defineAsyncComponent")) {
+        let arg = unwrap(&loader["arguments"][0]);
+        return lazy_import(prop(arg, "loader").unwrap_or(arg));
     }
-    let spec = str_value(&import["source"])?.to_string();
-    let then_body = unwrap(&body["arguments"][0]["body"]);
-    let member = member_name(then_body).unwrap_or("default").to_string();
-    Some((spec, member))
+    let body = unwrap(&loader["body"]);
+    let then = member_name(&body["callee"]) == Some("then");
+    let import = if then {
+        unwrap(&body["callee"]["object"])
+    } else {
+        body
+    };
+    if import["type"] != "ImportExpression" {
+        return None;
+    }
+    let member = then.then(|| member_name(unwrap(&body["arguments"][0]["body"])));
+    Some(LazyImport {
+        spec: str_value(&import["source"])?.to_string(),
+        member: member.flatten().map(str::to_string),
+    })
+}
+
+/// Name shown for a lazy page: the export, else the file name.
+fn lazy_label(loader: &Value) -> String {
+    let Some(import) = lazy_import(loader) else {
+        return "?".to_string();
+    };
+    let stem = Path::new(&import.spec).file_stem().and_then(|s| s.to_str());
+    let label = import.member.as_deref().or(stem);
+    label.unwrap_or("default").to_string()
 }
 
 /// Drop repeated guard names, keeping the first (outermost) one.
